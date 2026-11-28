@@ -32,6 +32,12 @@ import useAxiosPrivate from '../../hooks/UseAxiosPrivate'
 // CONSTANTS
 // --------------------------------------------------
 
+// Assign Qty, Yarn Delivery Qty (Knitting) and Return Received
+// Qty (Knitting) are counted only from this date onward.
+// Older assign / delivery / return records are ignored.
+// Sent to the backend as the `fromDate` query param.
+const START_DATE = '2026-11-21'
+
 const NUMERIC_KEYS = [
   'received',
   'returnSpinning',
@@ -526,7 +532,9 @@ const StockStatus = () => {
         setSummaryLoading(true)
         setSummaryError('')
 
-        const response = await axiosSecure.get('/api/yarn-stock')
+        const response = await axiosSecure.get('/api/yarn-stock', {
+          params: { fromDate: START_DATE },
+        })
 
         if (cancelled) return
 
@@ -556,6 +564,9 @@ const StockStatus = () => {
 
         const response = await axiosSecure.get(
           '/api/yarn-stock/table',
+          {
+            params: { fromDate: START_DATE },
+          },
         )
 
         if (cancelled) return

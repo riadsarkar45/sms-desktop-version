@@ -1021,6 +1021,35 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
                       )}
                     </div>
 
+                    {row.isGreyReceivedAggregate && (
+                      <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 p-3">
+                        <div className="mb-2 text-[9px] font-semibold uppercase tracking-wider text-indigo-700">
+                          Underlying Work Order Allocations
+                        </div>
+                        <div className="space-y-2">
+                          {row.members.map((member) => {
+                            const memberRemaining = Math.max(
+                              0,
+                              computeDeliveryTotals(member.deliveries, member.workOrderQty).remaining
+                            );
+                            return (
+                              <div
+                                key={`${member.workOrderId}-${member.yarnId}`}
+                                className="flex flex-wrap items-center gap-2 rounded-md border border-indigo-100 bg-white px-3 py-2"
+                              >
+                                <InfoPill label="Composition ID" value={member.yarnId ?? "N/A"} />
+                                <InfoPill label="Work Order" value={member.workOrderId ?? "N/A"} />
+                                <InfoPill label="Lot" value={member.lotNo || "N/A"} />
+                                <InfoPill label="Count" value={member.yarnCount || "N/A"} />
+                                <InfoPill label="WO Qty" value={formatKg(member.workOrderQty)} />
+                                <InfoPill label="Outstanding" value={formatKg(memberRemaining)} tone={memberRemaining > 0 ? "blue" : "green"} />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
                     {Object.keys(aggregated).length > 0 && (
                       <div className="flex flex-wrap gap-2">
                         {Object.entries(aggregated).map(([type, qty]) => (

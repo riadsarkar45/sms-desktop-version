@@ -449,8 +449,10 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
     groups[key].rows.push(row);
     return groups;
   }, {});
-  const greyReceivedRows = visibleRows.filter(
-    (row) => changedField?.[row.yarnId]?.deliveryType === "Grey Received"
+  // Both receive labels are used by the existing order-type dropdown:
+  // Dyeing uses "Grey Received"; knitting uses "Grey Fabric Received".
+  const greyReceivedRows = visibleRows.filter((row) =>
+    ["Grey Received", GREY_FABRIC_RECEIVED].includes(changedField?.[row.yarnId]?.deliveryType)
   );
   const greyReceivedGroups = Object.values(greyReceivedRows.reduce((groups, row) => {
     // Keep allocations together only when composition, color and receiving factory match.
@@ -458,7 +460,7 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
     if (!groups[key]) groups[key] = [];
     groups[key].push(row);
     return groups;
-  }, {})).filter((members) => new Set(members.map((item) => item.workOrderId)).size > 1);
+  }, {})).filter((members) => members.length > 1);
 
   const greyAggregateRows = greyReceivedGroups.map((members) => {
     const first = members[0];
@@ -838,7 +840,7 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
     return {
       payload: {
         greyReceivedBatch: true,
-        deliveryType: "Grey Received",
+        deliveryType: representative.deliveryType,
         deliveryQty: qty,
         date,
         challanNo,

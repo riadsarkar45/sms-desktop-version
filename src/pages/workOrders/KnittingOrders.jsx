@@ -55,9 +55,13 @@ const KnittingOrder = ({
         boxSizing: "border-box",
     };
 
+    // Always 2 decimals so footer matches the rows (e.g. 1,234.50 not 1,234.5)
     const formatNumber = (value) => {
         const num = Number(value) || 0;
-        return num.toLocaleString("en-US");
+        return num.toLocaleString("en-US", {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+        });
     };
 
     const stickyTd = (colIndex, isHovered) => ({
@@ -181,47 +185,6 @@ const KnittingOrder = ({
         );
     };
 
-    // Totals
-    const totals = useMemo(() => {
-        const acc = {
-            orderQty: 0,
-            workOrderQty: 0,
-            totalYarnDelivery: 0,
-            delShortExcess: 0,
-            yarnReturn: 0,
-            GreyFabricReceived: 0,
-            rcvdShortExcess: 0,
-            payableAmount: 0,
-        };
-
-        (orders || []).forEach((job) => {
-            (job.workOrders || []).forEach((wo) => {
-                (wo.compositions || []).forEach((comp) => {
-                    const orderQty = Number(comp.orderQty) || 0;
-                    const workOrderQty = Number(comp.workOrderQty) || 0;
-                    const delivered =
-                        Number(comp.yarnDeliveriesWithColor?.YarnDelivery) || 0;
-                    const returned =
-                        Number(comp.yarnDeliveriesWithColor?.YarnReturn) || 0;
-                    const received =
-                        Number(comp.yarnDeliveriesWithColor?.GreyFabricReceived) || 0;
-                    const price = Number(comp.unitePrice) || 0;
-
-                    acc.orderQty += orderQty;
-                    acc.workOrderQty += workOrderQty;
-                    acc.totalYarnDelivery += delivered;
-                    acc.delShortExcess += workOrderQty - delivered;
-                    acc.yarnReturn += returned;
-                    acc.GreyFabricReceived += received;
-                    acc.rcvdShortExcess += received + returned - delivered;
-                    acc.payableAmount += received * price;
-                });
-            });
-        });
-
-        return acc;
-    }, [orders]);
-
     const getFinishDia = (wo, comp) => {
         if (!wo?.styleRequirement?.rows || !comp) return "-";
 
@@ -284,6 +247,47 @@ const KnittingOrder = ({
             })
             .filter((job) => job.workOrders.length > 0);
     }, [orders, searchTerm]);
+
+    // Totals — calculated from the visible (filtered) rows, using the SAME formulas as the rows
+    const totals = useMemo(() => {
+        const acc = {
+            orderQty: 0,
+            workOrderQty: 0,
+            totalYarnDelivery: 0, // delivered - returned (same as row)
+            delShortExcess: 0, // workOrderQty - delivered + returned (same as row)
+            yarnReturn: 0,
+            GreyFabricReceived: 0,
+            rcvdShortExcess: 0, // received + returned - delivered (same as row)
+            payableAmount: 0,
+        };
+
+        (filteredOrders || []).forEach((job) => {
+            (job.workOrders || []).forEach((wo) => {
+                (wo.compositions || []).forEach((comp) => {
+                    const orderQty = Number(comp.orderQty) || 0;
+                    const workOrderQty = Number(comp.workOrderQty) || 0;
+                    const delivered =
+                        Number(comp.yarnDeliveriesWithColor?.YarnDelivery) || 0;
+                    const returned =
+                        Number(comp.yarnDeliveriesWithColor?.YarnReturn) || 0;
+                    const received =
+                        Number(comp.yarnDeliveriesWithColor?.GreyFabricReceived) || 0;
+                    const price = Number(comp.unitePrice) || 0;
+
+                    acc.orderQty += orderQty;
+                    acc.workOrderQty += workOrderQty;
+                    acc.totalYarnDelivery += delivered - returned;
+                    acc.delShortExcess += workOrderQty - delivered + returned;
+                    acc.yarnReturn += returned;
+                    acc.GreyFabricReceived += received;
+                    acc.rcvdShortExcess += received + returned - delivered;
+                    acc.payableAmount += received * price;
+                });
+            });
+        });
+
+        return acc;
+    }, [filteredOrders]);
 
     // Flatten rows
     const flatRows = useMemo(() => {
@@ -442,18 +446,48 @@ const KnittingOrder = ({
 
                     const delExceeded = delDiff.toFixed(2) > 0;
 
-                    const greyReceived =
-                        Number(
-                            comp?.yarnDeliveriesWithColor?.GreyFabricReceived
-                        ) || 0;
+                    // Merged Grey Received: sum of all compositions of this work order
+                    const greyReceivedWoTotal = (wo?.compositions || []).reduce(
+                        (sum, c) =>
+                            sum +
+                            (Number(c?.yarnDeliveriesWithColor?.GreyFabricReceived) || 0),
+                        0
+                    );
 
-                    const rcvdDiff =
-                        greyReceived + totalYarnReturn - totalYarnDelivery;
+                    // Merged Rcvd Short & Excess: sum of (received + returned - delivered) of all compositions
+                    const rcvdDiffWoTotal = (wo?.compositions || []).reduce(
+                        (sum, c) => {
+                            const received =
+                                Number(c?.yarnDeliveriesWithColor?.GreyFabricReceived) || 0;
+                            const returned =
+                                Number(c?.yarnDeliveriesWithColor?.YarnReturn) || 0;
+                            const delivered =
+                                Number(c?.yarnDeliveriesWithColor?.YarnDelivery) || 0;
+                            return sum + (received + returned - delivered);
+                        },
+                        0
+                    );
 
-                    const rcvdExceeded = rcvdDiff.toFixed(2) < 0;
+                    const rcvdExceeded = Number(rcvdDiffWoTotal.toFixed(2)) < 0;
 
-                    const payablePrice = Number(comp?.unitePrice) || 0;
-                    const payableTotal = greyReceived * payablePrice;
+                    // Merged Unit Price: ONE price per work order (not a sum).
+                    // Uses the first composition that has a price.
+                    const priceComp =
+                        (wo?.compositions || []).find(
+                            (c) => Number(c?.unitePrice) > 0
+                        ) ||
+                        (wo?.compositions || [])[0] ||
+                        null;
+                    const woUnitPrice = Number(priceComp?.unitePrice) || 0;
+
+                    // Merged Payable Amount: sum of (grey received x unit price) of all compositions
+                    const payableWoTotal = (wo?.compositions || []).reduce(
+                        (sum, c) =>
+                            sum +
+                            (Number(c?.yarnDeliveriesWithColor?.GreyFabricReceived) || 0) *
+                            (Number(c?.unitePrice) || 0),
+                        0
+                    );
 
                     const currentFinishDia = getFinishDia(wo, comp);
 
@@ -484,7 +518,7 @@ const KnittingOrder = ({
                                                 type="button"
                                                 onClick={() => handleReviseWorkOrder(wo.id)}
                                                 className="mx-auto bg-yellow-300 flex items-center rounded-md justify-center gap-2 px-2 py-1 text-sm font-medium text-yellow-600 hover:text-blue-800 cursor-pointer"
-                                                title="Preview work order"
+                                                title="Revise work order"
                                             >
                                                 Revise
                                                 <Edit size={16} />
@@ -701,87 +735,109 @@ const KnittingOrder = ({
                                 </div>
                             </td>
 
-                            {/* GREY RECEIVED */}
-                            <td style={plainTd(isHovered)}>
-                                <div className={cellPad} style={cancellationTextStyle}>
-                                    {comp?.yarnDeliveriesWithColor?.GreyFabricReceived?.toFixed(2) || "-"}
-                                </div>
-                            </td>
+                            {/* GREY RECEIVED — merged per work order (sum of all compositions) */}
+                            {isFirstOfWo && (
+                                <td style={plainTd(isHovered)} rowSpan={woRowSpan}>
+                                    <div className={cellPad} style={workOrderTextStyle}>
+                                        {wo && greyReceivedWoTotal > 0
+                                            ? greyReceivedWoTotal.toFixed(2)
+                                            : "-"}
+                                    </div>
+                                </td>
+                            )}
 
-                            {/* RCVD SHORT & EXCESS */}
-                            <td style={plainTd(isHovered)}>
-                                <div
-                                    className={`${cellPad} font-bold`}
-                                    style={{
-                                        color: rcvdExceeded ? "red" : "green",
-                                        ...cancellationTextStyle,
-                                    }}
-                                >
-                                    {rcvdExceeded
-                                        ? `(${Math.abs(rcvdDiff.toFixed(2))})`
-                                        : rcvdDiff.toFixed(2)}
-                                </div>
-                            </td>
+                            {/* RCVD SHORT & EXCESS — merged per work order (sum of all compositions) */}
+                            {isFirstOfWo && (
+                                <td style={plainTd(isHovered)} rowSpan={woRowSpan}>
+                                    <div
+                                        className={`${cellPad} font-bold`}
+                                        style={{
+                                            color: rcvdExceeded ? "red" : "green",
+                                            ...workOrderTextStyle,
+                                        }}
+                                    >
+                                        {!wo
+                                            ? "-"
+                                            : rcvdExceeded
+                                                ? `(${Math.abs(rcvdDiffWoTotal).toFixed(2)})`
+                                                : rcvdDiffWoTotal.toFixed(2)}
+                                    </div>
+                                </td>
+                            )}
 
-                            {/* UNIT PRICE */}
-                            <td style={plainTd(isHovered)}>
-                                <div
-                                    onDoubleClick={() =>
-                                        handleInlineEdit(
-                                            comp?.id,
-                                            comp?.unitePrice,
-                                            "workOrder",
-                                            "unitePrice",
-                                            comp?.id
-                                        )
-                                    }
-                                    className={`${cellPad} cursor-pointer`}
-                                    style={cancellationTextStyle}
-                                >
-                                    {isEdit.updatedFieldName === "unitePrice" &&
-                                        isEdit.rowId === comp?.id ? (
-                                        <input
-                                            type="text"
-                                            className="p-2 outline-none border rounded-md w-full"
-                                            name="unitePrice"
-                                            value={updatedFields.currentValue}
-                                            onChange={(e) => handleOnChange(e)}
-                                        />
-                                    ) : (
-                                        comp?.unitePrice?.toFixed(2) || "-"
-                                    )}
-                                </div>
-                            </td>
+                            {/* UNIT PRICE (PRICE PER KG) — merged per work order, ONE price (not a sum) */}
+                            {isFirstOfWo && (
+                                <td style={plainTd(isHovered)} rowSpan={woRowSpan}>
+                                    <div
+                                        onDoubleClick={() =>
+                                            priceComp &&
+                                            handleInlineEdit(
+                                                priceComp.id,
+                                                priceComp.unitePrice,
+                                                "workOrder",
+                                                "unitePrice",
+                                                priceComp.id
+                                            )
+                                        }
+                                        className={`${cellPad} cursor-pointer`}
+                                        style={workOrderTextStyle}
+                                    >
+                                        {isEdit.updatedFieldName === "unitePrice" &&
+                                            priceComp &&
+                                            isEdit.rowId === priceComp.id ? (
+                                            <input
+                                                type="text"
+                                                className="p-2 outline-none border rounded-md w-full"
+                                                name="unitePrice"
+                                                value={updatedFields.currentValue}
+                                                onChange={(e) => handleOnChange(e)}
+                                            />
+                                        ) : woUnitPrice > 0 ? (
+                                            woUnitPrice.toFixed(2)
+                                        ) : (
+                                            "-"
+                                        )}
+                                    </div>
+                                </td>
+                            )}
 
-                            {/* PAYABLE AMOUNT */}
-                            <td style={plainTd(isHovered)}>
-                                <div
-                                    className={`${cellPad} text-red-600 font-extrabold`}
-                                    style={cancellationTextStyle}
-                                >
-                                    {payableTotal > 0 ? payableTotal.toFixed(2) : "-"}
-                                </div>
-                            </td>
+                            {/* PAYABLE AMOUNT — merged per work order (sum of received x price) */}
+                            {isFirstOfWo && (
+                                <td style={plainTd(isHovered)} rowSpan={woRowSpan}>
+                                    <div
+                                        className={`${cellPad} text-red-600 font-extrabold`}
+                                        style={workOrderTextStyle}
+                                    >
+                                        {wo && payableWoTotal > 0
+                                            ? payableWoTotal.toFixed(2)
+                                            : "-"}
+                                    </div>
+                                </td>
+                            )}
 
-                            {/* PAID BILLING AMOUNT */}
-                            <td style={plainTd(isHovered)}>
-                                <div
-                                    className={`${cellPad} text-red-600 font-extrabold`}
-                                    style={cancellationTextStyle}
-                                >
-                                    -
-                                </div>
-                            </td>
+                            {/* PAID BILLING AMOUNT — merged per work order */}
+                            {isFirstOfWo && (
+                                <td style={plainTd(isHovered)} rowSpan={woRowSpan}>
+                                    <div
+                                        className={`${cellPad} text-red-600 font-extrabold`}
+                                        style={workOrderTextStyle}
+                                    >
+                                        -
+                                    </div>
+                                </td>
+                            )}
 
-                            {/* PENDING BILLING AMOUNT */}
-                            <td style={plainTd(isHovered)}>
-                                <div
-                                    className={`${cellPad} text-red-600 font-extrabold`}
-                                    style={cancellationTextStyle}
-                                >
-                                    -
-                                </div>
-                            </td>
+                            {/* PENDING BILLING AMOUNT — merged per work order */}
+                            {isFirstOfWo && (
+                                <td style={plainTd(isHovered)} rowSpan={woRowSpan}>
+                                    <div
+                                        className={`${cellPad} text-red-600 font-extrabold`}
+                                        style={workOrderTextStyle}
+                                    >
+                                        -
+                                    </div>
+                                </td>
+                            )}
                         </tr>
                     );
                 })}
@@ -840,40 +896,40 @@ const KnittingOrder = ({
                     {/* WORK ORDER QTY */}
                     <td style={getFooterCellStyle(FROZEN_COUNT + 6)}>
                         <div className={`${cellPad} text-white`}>
-                            {formatNumber(totals.workOrderQty?.toFixed(2))}
+                            {formatNumber(totals.workOrderQty)}
                         </div>
                     </td>
 
-                    {/* TOTAL YARN DELIVERY */}
+                    {/* TOTAL YARN DELIVERY (delivered - returned, same as rows) */}
                     <td style={getFooterCellStyle(FROZEN_COUNT + 7)}>
                         <div className={`${cellPad} text-white`}>
-                            {formatNumber(totals.totalYarnDelivery?.toFixed(2))}
+                            {formatNumber(totals.totalYarnDelivery)}
                         </div>
                     </td>
 
-                    {/* DEL SHORT & EXCESS */}
+                    {/* DEL SHORT & EXCESS (includes yarn return, same as rows) */}
                     <td style={getFooterCellStyle(FROZEN_COUNT + 8)}>
                         <div
                             className={`${cellPad} font-bold text-white`}
                             style={{ color: "white" }}
                         >
-                            {totals?.delShortExcess > 0
-                                ? `(${Math.abs(totals?.delShortExcess)?.toFixed(2)})`
-                                : Math.abs(totals?.delShortExcess)?.toFixed(2)}
+                            {Number(totals.delShortExcess.toFixed(2)) > 0
+                                ? `(${formatNumber(Math.abs(totals.delShortExcess))})`
+                                : formatNumber(Math.abs(totals.delShortExcess))}
                         </div>
                     </td>
 
                     {/* YARN RETURN */}
                     <td style={getFooterCellStyle(FROZEN_COUNT + 9)}>
                         <div className={`${cellPad} text-white`}>
-                            {formatNumber(totals.yarnReturn?.toFixed(2))}
+                            {formatNumber(totals.yarnReturn)}
                         </div>
                     </td>
 
                     {/* GREY RECEIVED */}
                     <td style={getFooterCellStyle(FROZEN_COUNT + 10)}>
                         <div className={`${cellPad} text-white`}>
-                            {formatNumber(totals.GreyFabricReceived?.toFixed(2))}
+                            {formatNumber(totals.GreyFabricReceived)}
                         </div>
                     </td>
 
@@ -883,9 +939,9 @@ const KnittingOrder = ({
                             className={`${cellPad} font-bold text-white`}
                             style={{ color: "white" }}
                         >
-                            {totals?.rcvdShortExcess < 0
-                                ? `(${Math.abs(totals?.rcvdShortExcess)?.toFixed(2)})`
-                                : Math.abs(totals?.rcvdShortExcess)?.toFixed(2)}
+                            {Number(totals.rcvdShortExcess.toFixed(2)) < 0
+                                ? `(${formatNumber(Math.abs(totals.rcvdShortExcess))})`
+                                : formatNumber(Math.abs(totals.rcvdShortExcess))}
                         </div>
                     </td>
 
@@ -897,7 +953,7 @@ const KnittingOrder = ({
                     {/* PAYABLE AMOUNT */}
                     <td style={getFooterCellStyle(FROZEN_COUNT + 13)}>
                         <div className={`${cellPad} text-white`}>
-                            {formatNumber(totals.payableAmount.toFixed(2))}
+                            {formatNumber(totals.payableAmount)}
                         </div>
                     </td>
 

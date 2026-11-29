@@ -585,9 +585,9 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
 
     setDeliveryTypes(next);
 
-    // Grey Received is a cross-work-order batch operation: select the matching
-    // composition/color rows together so they become one visible aggregate row.
-    if (selectedType === "Grey Received") {
+    // Both Grey Received labels are batch operations across matching
+    // composition/color/factory rows, even when the rows share one Work Order.
+    if (["Grey Received", GREY_FABRIC_RECEIVED].includes(selectedType)) {
       const matchingRows = visibleRows.filter((item) =>
         norm(item.composition) === norm(row.composition) &&
         norm(item.color) === norm(row.color) &&
@@ -596,7 +596,7 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
       matchingRows.forEach((item) => {
         if (item.yarnId !== row.yarnId) {
           handleEditOnChange(item.yarnId, {
-            target: { name: "deliveryType", value: "Grey Received", type: "text" },
+            target: { name: "deliveryType", value: selectedType, type: "text" },
           });
         }
       });

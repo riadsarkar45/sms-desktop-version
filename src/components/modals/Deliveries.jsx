@@ -297,7 +297,6 @@ const LinkedCompositionStrip = ({ details, selectedId, knittingFactory, pendingQ
     </div>
   );
 };
-
 const DeliveryRowInputs = ({
   row,
   group,
@@ -597,8 +596,7 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
       matchingRows.forEach((item) => {
         if (item.yarnId !== row.yarnId) {
           handleEditOnChange(item.yarnId, {
-            target: { name: "deliveryType", value: GREY_FABRIC_RECEIVED, type: "text" },
-          });
+            target: { name: "deliveryType", value: GREY_FABRIC_RECEIVED, type: "text" },          });
         }
       });
       setOpenYarnIds((prev) => new Set([...prev, ...matchingRows.map((item) => item.yarnId)]));
@@ -897,8 +895,7 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
     }
 
     for (const row of rowsToSubmit) {
-      const payload = payloadsByYarnId[row.yarnId];
-      await handleSubmit(
+      const payload = payloadsByYarnId[row.yarnId];      await handleSubmit(
         row.yarnId,
         row.isGreyReceivedAggregate ? payload.workOrderIds : row.workOrderId,
         payload
@@ -1082,14 +1079,14 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
 
                     {isOpen && (
                       <>
-                        {/* Only THIS row's linked composition; click its factory to select */}
-                        {!row.isGreyReceivedAggregate && <LinkedCompositionStrip
+                        {/* Show linked Dyeing compositions for both normal and aggregated Grey Fabric Received rows. */}
+                        <LinkedCompositionStrip
                           details={details}
                           selectedId={selectedItem?.id}
                           knittingFactory={getKnittingFactory(row)}
                           pendingQty={rowChangedField.deliveryQty}
                           onSelect={(item) => handleSelectLinked(row, item)}
-                        />}
+                        />
 
                         <DeliveryRowInputs
                           row={row}

@@ -297,7 +297,6 @@ const LinkedCompositionStrip = ({ details, selectedId, knittingFactory, pendingQ
     </div>
   );
 };
-
 const DeliveryRowInputs = ({
   row,
   group,
@@ -449,7 +448,57 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
     groups[key].rows.push(row);
     return groups;
   }, {});
-  const groupList = Object.values(groupedRows);
+  // Batch aggregation is ONLY for Knitting's "Grey Fabric Received".
+  // Dyeing's existing "Grey Received" workflow remains per-composition.
+  const greyReceivedRows = visibleRows.filter((row) =>
+    row.orderType === "knittingOrder" &&
+    changedField?.[row.yarnId]?.deliveryType === GREY_FABRIC_RECEIVED
+  );
+  const greyReceivedGroups = Object.values(greyReceivedRows.reduce((groups, row) => {
+    const key = [row.orderType, norm(row.composition), norm(row.color), norm(row.factoryName)].join("::");
+    if (!groups[key]) groups[key] = [];
+    groups[key].push(row);
+    return groups;
+  }, {})).filter((members) => members.length > 1);
+
+  const greyAggregateRows = greyReceivedGroups.map((members) => {
+    const first = members[0];
+    const totalQty = members.reduce((sum, item) => sum + Number(item.workOrderQty || 0), 0);
+    const remainingQty = members.reduce((sum, item) =>
+      sum + Math.max(0, computeDeliveryTotals(item.deliveries, item.workOrderQty).remaining), 0);
+    return {
+      ...first,
+      id: `grey-received-${members.map((item) => item.yarnId).join("-")}`,
+      yarnId: first.yarnId,
+      workOrderQty: totalQty,
+      remainingQty,
+      members,
+      isGreyReceivedAggregate: members.length > 1,
+    };
+  });
+
+  const greyReceivedIds = new Set(greyAggregateRows.flatMap((row) => row.members.map((member) => member.yarnId)));
+  const ordinaryGroups = Object.values(visibleRows
+    .filter((row) => !greyReceivedIds.has(row.yarnId))
+    .reduce((groups, row) => {
+      const key = row.workOrderId;
+      if (!groups[key]) {
+        groups[key] = { workOrderId: row.workOrderId, factoryName: row.factoryName, jobNo: row.jobNo, rows: [] };
+      }
+      groups[key].rows.push(row);
+      return groups;
+    }, {}));
+
+  const groupList = [
+    ...ordinaryGroups,
+    ...greyAggregateRows.map((row) => ({
+      workOrderId: row.id,
+      factoryName: row.factoryName,
+      jobNo: row.jobNo,
+      rows: [row],
+      isGreyReceivedGroup: true,
+    })),
+  ];
 
   const clearLinkedForRow = (yarnId) => {
     setCompositionDetails((prev) => {
@@ -534,6 +583,32 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
         : selectedDeliveryTypes.filter((id) => id !== row.yarnId);
 
     setDeliveryTypes(next);
+
+    // Only Knitting's Grey Fabric Received uses the grouped batch flow.
+    // Dyeing's Grey Received retains its original per-composition flow.
+    if (selectedType === GREY_FABRIC_RECEIVED && row.orderType === "knittingOrder") {
+      const matchingRows = visibleRows.filter((item) =>
+        item.orderType === "knittingOrder" &&
+        norm(item.composition) === norm(row.composition) &&
+        norm(item.color) === norm(row.color) &&
+        norm(item.factoryName) === norm(row.factoryName)
+      );
+      matchingRows.forEach((item) => {
+        if (item.yarnId !== row.yarnId) {
+          handleEditOnChange(item.yarnId, {
+            target: { name: "deliveryType", value: GREY_FABRIC_RECEIVED, type: "text" },          });
+        }
+      });
+      setOpenYarnIds((prev) => new Set([...prev, ...matchingRows.map((item) => item.yarnId)]));
+    } else if (row.members?.length) {
+      row.members.forEach((item) => {
+        if (item.yarnId !== row.yarnId) {
+          handleEditOnChange(item.yarnId, {
+            target: { name: "deliveryType", value: selectedType, type: "text" },
+          });
+        }
+      });
+    }
 
     if (selectedType === GREY_FABRIC_RECEIVED) {
       const jobNo = row.jobNo || groupedRows[row.workOrderId]?.jobNo;
@@ -721,17 +796,92 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
     return { payload: fullPayload };
   };
 
-  // Validate every selected row first, collect every error.
-  // If anything is invalid, submit NOTHING. Otherwise one handleSubmit per row
-  // (the parent also sends the row's linked Grey Delivery, if any).
+  const buildGreyReceivedBatchPayload = (row) => {
+    const members = row.members || [row];
+    const representative = changedField?.[row.yarnId] || {};
+    const qty = Number(representative.deliveryQty);
+    if (!Number.isFinite(qty) || qty <= 0) return { error: "Enter a valid total Grey Received quantity." };
+
+    const capacities = members.map((member) => ({
+      member,
+      remaining: Math.max(0, computeDeliveryTotals(member.deliveries, member.workOrderQty).remaining),
+    }));
+    const totalRemaining = capacities.reduce((sum, item) => sum + item.remaining, 0);
+    if (qty - totalRemaining > 0.01) {
+      return { error: `Grey Received quantity (${formatKg(qty)}) exceeds the combined outstanding quantity (${formatKg(totalRemaining)}).` };
+    }
+    if (totalRemaining <= 0) return { error: "No outstanding quantity remains for this composition." };
+
+    const eligibleCapacities = capacities.filter((item) => item.remaining > 0);
+    let allocated = 0;
+    const allocations = eligibleCapacities.map((item, index) => {
+      const allocationQty = index === eligibleCapacities.length - 1
+        ? Number((qty - allocated).toFixed(2))
+        : Number((qty * item.remaining / totalRemaining).toFixed(2));
+      allocated += allocationQty;
+      return {
+        yarnId: item.member.yarnId,
+        workOrderId: item.member.workOrderId,
+        qty: allocationQty,
+        lotNo: item.member.lotNo || "",
+        piId: item.member.piId || "",
+      };
+    }).filter((item) => item.qty > 0);
+
+    const date = representative.date || new Date().toISOString().split("T")[0];
+    const challanNo = representative.challanNo;
+    const fromFactory = representative.fromFactory ?? row.factoryName ?? "";
+    const toFactory = representative.toFactory ?? "";
+    if (!challanNo || !fromFactory || !toFactory) {
+      return { error: "Enter Challan No, From Factory and To Factory before submitting Grey Received." };
+    }
+
+    const linkedItem = selectedLinked[row.yarnId] || null;
+    const linkedDelivery = linkedItem && hasFactory(linkedItem)
+      ? {
+          yarnId: Number(linkedItem.id),
+          workOrderId: Number(linkedItem.workOrderId),
+          qty,
+          lotNo: members[0]?.lotNo || "",
+          piId: members[0]?.piId || "",
+        }
+      : null;
+
+    if (linkedDelivery && (!Number.isInteger(linkedDelivery.yarnId) || !Number.isInteger(linkedDelivery.workOrderId))) {
+      return { error: "The selected linked Dyeing composition is missing its composition or Work Order ID. Select it again." };
+    }
+
+    return {
+      payload: {
+        greyReceivedBatch: true,
+        deliveryType: representative.deliveryType,
+        deliveryQty: qty,
+        date,
+        challanNo,
+        fromFactory,
+        toFactory,
+        allocations,
+        linkedDelivery,
+        workOrderIds: [...new Set(allocations.map((item) => item.workOrderId))],
+      },
+    };
+  };
+
+  // Validate every selected row first, collect every error. Grey Received
+  // aggregates submit once; all other delivery types keep their original flow.
   const handleGlobalSubmit = async () => {
-    const rowsToSubmit = visibleRows.filter((r) => openYarnIds.has(r.yarnId));
+    const selectedDisplayRows = groupList.flatMap((group) =>
+      group.rows.filter((row) => openYarnIds.has(row.yarnId))
+    );
+    const rowsToSubmit = selectedDisplayRows.filter((row) => row.isGreyReceivedAggregate || !row.members || row.members.length === 1);
 
     const errors = [];
     const payloadsByYarnId = {};
 
     for (const row of rowsToSubmit) {
-      const result = buildRowPayload(row);
+      const result = row.isGreyReceivedAggregate
+        ? buildGreyReceivedBatchPayload(row)
+        : buildRowPayload(row);
       if (result.error) {
         errors.push(result.error);
       } else {
@@ -745,7 +895,11 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
     }
 
     for (const row of rowsToSubmit) {
-      await handleSubmit(row.yarnId, row.workOrderId, payloadsByYarnId[row.yarnId]);
+      const payload = payloadsByYarnId[row.yarnId];      await handleSubmit(
+        row.yarnId,
+        row.isGreyReceivedAggregate ? payload.workOrderIds : row.workOrderId,
+        payload
+      );
     }
   };
 
@@ -811,11 +965,17 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
               )}
 
               {group.rows.map((row) => {
-                const aggregated = aggregateDeliveries(row.deliveries);
-                const { remaining: remainingDelivery } = computeDeliveryTotals(
-                  row.deliveries,
-                  row.workOrderQty
-                );
+                const aggregated = row.members
+                  ? row.members.reduce((all, member) => {
+                      Object.entries(aggregateDeliveries(member.deliveries)).forEach(([type, qty]) => {
+                        all[type] = (all[type] || 0) + qty;
+                      });
+                      return all;
+                    }, {})
+                  : aggregateDeliveries(row.deliveries);
+                const remainingDelivery = row.members
+                  ? row.remainingQty
+                  : computeDeliveryTotals(row.deliveries, row.workOrderQty).remaining;
 
                 const isOpen = openYarnIds.has(row.yarnId);
                 const rowChangedField = changedField?.[row.yarnId] || {};
@@ -828,10 +988,12 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
 
                     <div className="flex items-center gap-3 flex-wrap">
                       <span
-                        onClick={() => handleShowDeliveryInputs(row.yarnId)}
+                        onClick={() => row.members
+                          ? row.members.forEach((member) => handleShowDeliveryInputs(member.yarnId))
+                          : handleShowDeliveryInputs(row.yarnId)}
                         className="inline-flex items-center text-[10px] font-semibold px-2.5 py-1 rounded-full bg-violet-50 border border-violet-200 text-violet-800 cursor-pointer"
                       >
-                        {row.composition} ID: {row.yarnId}
+                        {row.composition} {row.members ? `(${row.members.length} Work Orders)` : `ID: ${row.yarnId}`}
                       </span>
                       <span
                         className="inline-flex items-center text-[10px] font-semibold px-2.5 py-1 rounded-full bg-violet-50 border border-violet-200 text-violet-800 cursor-pointer"
@@ -875,6 +1037,35 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
                       )}
                     </div>
 
+                    {row.isGreyReceivedAggregate && (
+                      <div className="rounded-lg border border-indigo-100 bg-indigo-50/60 p-3">
+                        <div className="mb-2 text-[9px] font-semibold uppercase tracking-wider text-indigo-700">
+                          Underlying Work Order Allocations
+                        </div>
+                        <div className="space-y-2">
+                          {row.members.map((member) => {
+                            const memberRemaining = Math.max(
+                              0,
+                              computeDeliveryTotals(member.deliveries, member.workOrderQty).remaining
+                            );
+                            return (
+                              <div
+                                key={`${member.workOrderId}-${member.yarnId}`}
+                                className="flex flex-wrap items-center gap-2 rounded-md border border-indigo-100 bg-white px-3 py-2"
+                              >
+                                <InfoPill label="Composition ID" value={member.yarnId ?? "N/A"} />
+                                <InfoPill label="Work Order" value={member.workOrderId ?? "N/A"} />
+                                <InfoPill label="Lot" value={member.lotNo || "N/A"} />
+                                <InfoPill label="Count" value={member.yarnCount || "N/A"} />
+                                <InfoPill label="WO Qty" value={formatKg(member.workOrderQty)} />
+                                <InfoPill label="Outstanding" value={formatKg(memberRemaining)} tone={memberRemaining > 0 ? "blue" : "green"} />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
                     {Object.keys(aggregated).length > 0 && (
                       <div className="flex flex-wrap gap-2">
                         {Object.entries(aggregated).map(([type, qty]) => (
@@ -888,7 +1079,7 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
 
                     {isOpen && (
                       <>
-                        {/* Only THIS row's linked composition; click its factory to select */}
+                        {/* Show linked Dyeing compositions for both normal and aggregated Grey Fabric Received rows. */}
                         <LinkedCompositionStrip
                           details={details}
                           selectedId={selectedItem?.id}
@@ -906,7 +1097,9 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
                           deliveryTypes={deliveryTypes}
                           handleEditOnChange={handleEditOnChange}
                           handleTypeChange={handleTypeChange}
-                          handleRemove={handleRemove}
+                          handleRemove={row.members
+                            ? (_id, _yarnId) => row.members.forEach((member) => handleRemove(member.id, member.yarnId))
+                            : handleRemove}
                         />
                       </>
                     )}

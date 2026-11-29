@@ -449,14 +449,14 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
     groups[key].rows.push(row);
     return groups;
   }, {});
-  // Both receive labels are used by the existing order-type dropdown:
-  // Dyeing uses "Grey Received"; knitting uses "Grey Fabric Received".
+  // Batch aggregation is ONLY for Knitting's "Grey Fabric Received".
+  // Dyeing's existing "Grey Received" workflow remains per-composition.
   const greyReceivedRows = visibleRows.filter((row) =>
-    ["Grey Received", GREY_FABRIC_RECEIVED].includes(changedField?.[row.yarnId]?.deliveryType)
+    row.orderType === "knittingOrder" &&
+    changedField?.[row.yarnId]?.deliveryType === GREY_FABRIC_RECEIVED
   );
   const greyReceivedGroups = Object.values(greyReceivedRows.reduce((groups, row) => {
-    // Keep allocations together only when composition, color and receiving factory match.
-    const key = [norm(row.composition), norm(row.color), norm(row.factoryName)].join("::");
+    const key = [row.orderType, norm(row.composition), norm(row.color), norm(row.factoryName)].join("::");
     if (!groups[key]) groups[key] = [];
     groups[key].push(row);
     return groups;
@@ -585,10 +585,11 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
 
     setDeliveryTypes(next);
 
-    // Both Grey Received labels are batch operations across matching
-    // composition/color/factory rows, even when the rows share one Work Order.
-    if (["Grey Received", GREY_FABRIC_RECEIVED].includes(selectedType)) {
+    // Only Knitting's Grey Fabric Received uses the grouped batch flow.
+    // Dyeing's Grey Received retains its original per-composition flow.
+    if (selectedType === GREY_FABRIC_RECEIVED && row.orderType === "knittingOrder") {
       const matchingRows = visibleRows.filter((item) =>
+        item.orderType === "knittingOrder" &&
         norm(item.composition) === norm(row.composition) &&
         norm(item.color) === norm(row.color) &&
         norm(item.factoryName) === norm(row.factoryName)
@@ -596,7 +597,7 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
       matchingRows.forEach((item) => {
         if (item.yarnId !== row.yarnId) {
           handleEditOnChange(item.yarnId, {
-            target: { name: "deliveryType", value: selectedType, type: "text" },
+            target: { name: "deliveryType", value: GREY_FABRIC_RECEIVED, type: "text" },
           });
         }
       });

@@ -838,6 +838,21 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
       return { error: "Enter Challan No, From Factory and To Factory before submitting Grey Received." };
     }
 
+    const linkedItem = selectedLinked[row.yarnId] || null;
+    const linkedDelivery = linkedItem && hasFactory(linkedItem)
+      ? {
+          yarnId: Number(linkedItem.id),
+          workOrderId: Number(linkedItem.workOrderId),
+          qty,
+          lotNo: members[0]?.lotNo || "",
+          piId: members[0]?.piId || "",
+        }
+      : null;
+
+    if (linkedDelivery && (!Number.isInteger(linkedDelivery.yarnId) || !Number.isInteger(linkedDelivery.workOrderId))) {
+      return { error: "The selected linked Dyeing composition is missing its composition or Work Order ID. Select it again." };
+    }
+
     return {
       payload: {
         greyReceivedBatch: true,
@@ -848,6 +863,7 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
         fromFactory,
         toFactory,
         allocations,
+        linkedDelivery,
         workOrderIds: [...new Set(allocations.map((item) => item.workOrderId))],
       },
     };

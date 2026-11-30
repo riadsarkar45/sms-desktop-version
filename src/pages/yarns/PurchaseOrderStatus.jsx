@@ -92,14 +92,14 @@ const CustomConfirmModal = ({ isOpen, message, onConfirm, onCancel }) => {
 /* ----------------------------- Column definitions ----------------------------- */
 const COLUMNS = [
   { key: 'authorized', label: 'STATUS', width: 130, type: 'boolean', getDisplay: (item) => (item.authorized ? 'Authorized' : 'Open') },
-  { key: 'piNo', label: 'PI NO.', width: 110, type: 'text' },
+  { key: 'piNo', label: 'PI NO.', width: 200, type: 'text' },
   { key: 'piDate', label: 'PI DATE', width: 110, type: 'date' },
-  { key: 'lcNo', label: 'LC NO.', width: 100, type: 'text' },
-  { key: 'po', label: 'PO', width: 100, type: 'text' },
+  { key: 'lcNo', label: 'B2B LC NO.', width: 100, type: 'text' },
+  { key: 'po', label: 'B2B LC DATE', width: 120, type: 'text' },
   { key: 'supplierName', label: 'SUPPLIER NAME', width: 170, type: 'text' },
   { key: 'yarnCount', label: 'YARN COUNT', width: 100, type: 'text' },
   { key: 'composition', label: 'COMPOSITION', width: 150, type: 'text' },
-  { key: 'poQty', label: 'PO QTY', width: 110, type: 'number', numeric: true },
+  { key: 'poQty', label: 'B2B LC QTY', width: 110, type: 'number', numeric: true },
   { key: 'yarnReceivedFromSpinning', label: 'YARN RECEIVED FROM SPINNING', width: 180, type: 'number', numeric: true },
   { key: 'yarnReturnedToSpinning', label: 'YARN RETURNED TO SPINNING', width: 170, type: 'number', numeric: true },
   { key: 'pendingReceivedQty', label: 'PENDING RECEIVED QTY', width: 150, type: 'number', numeric: true },
@@ -112,7 +112,8 @@ const PI_LEVEL_KEYS = ['authorized', 'piNo', 'piDate', 'lcNo', 'po', 'supplierNa
 const LEADING_COLS = [{ key: '__auth', width: 50 }, { key: '__actions', width: 70 }];
 const ALL_COLS = [...LEADING_COLS, ...COLUMNS];
 
-const FROZEN_THROUGH_KEY = 'supplierName';
+// CHANGED: frozen columns now run through the COMPOSITION column (was SUPPLIER NAME)
+const FROZEN_THROUGH_KEY = 'composition';
 const FROZEN_COUNT = ALL_COLS.findIndex((c) => c.key === FROZEN_THROUGH_KEY) + 1;
 const LEFT_OFFSETS = ALL_COLS.map((_, i) => ALL_COLS.slice(0, i).reduce((sum, c) => sum + c.width, 0));
 const TABLE_MIN_WIDTH = ALL_COLS.reduce((sum, c) => sum + c.width, 0);
@@ -122,13 +123,17 @@ const isLastFrozen = (i) => i === FROZEN_COUNT - 1;
 const FROZEN_EDGE_SHADOW = 'shadow-[2px_0_4px_-2px_rgba(0,0,0,0.25)]';
 const FOOTER_ROW_H = 44;
 
+// ADDED: Summary-style table colors (peach header/total row, teal grid borders, white body)
+const HEADER_BG = 'bg-[#FCE4D6]';
+const GRID_BORDER = 'border-[#4DB6AC]';
+
 const getTodayISO = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
 /* ----------------------------- Add / Modify PO Modal ----------------------------- */
-function PORecordModal({ mode, initial, onSave, onClose }) {
+function PORecordModal({ mode, initial, onSave, onClose, supplierOptions = [] }) {
   const [header, setHeader] = useState({
     piNo: initial.piNo || '',
     piDate: initial.piDate || getTodayISO(),
@@ -206,6 +211,12 @@ function PORecordModal({ mode, initial, onSave, onClose }) {
 
   const inputBase = 'w-full px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500';
 
+  const supplierList = useMemo(() => {
+    const set = new Set(supplierOptions);
+    if (header.supplierName && !set.has(header.supplierName)) set.add(header.supplierName);
+    return Array.from(set);
+  }, [supplierOptions, header.supplierName]);
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4">
       <div className="bg-white rounded-lg shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col border border-gray-200">
@@ -223,14 +234,23 @@ function PORecordModal({ mode, initial, onSave, onClose }) {
               { key: 'piNo', label: 'PI No.', type: 'text', required: true },
               { key: 'piDate', label: 'PI Date', type: 'date' },
               { key: 'lcNo', label: 'LC No.', type: 'text' },
-              { key: 'po', label: 'PO', type: 'text' },
+              { key: 'po', label: 'LC Date', type: 'date' },
               { key: 'supplierName', label: 'Supplier Name', type: 'text' },
             ].map((f) => (
               <div key={f.key}>
                 <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1">
                   {f.label} {f.required && <span className="text-red-500">*</span>}
                 </label>
-                <input type={f.type} value={header[f.key] ?? ''} onChange={(e) => setHeaderField(f.key, e.target.value)} className={inputBase} autoFocus={f.key === 'piNo' && mode === 'add'} />
+                {f.key === 'supplierName' ? (
+                  <select value={header.supplierName ?? ''} onChange={(e) => setHeaderField('supplierName', e.target.value)} className={`${inputBase} bg-white`}>
+                    <option value="">Select supplier</option>
+                    {supplierList.map((name) => (
+                      <option key={name} value={name}>{name}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input type={f.type} value={header[f.key] ?? ''} onChange={(e) => setHeaderField(f.key, e.target.value)} className={inputBase} autoFocus={f.key === 'piNo' && mode === 'add'} />
+                )}
               </div>
             ))}
             <div className="sm:col-span-2">
@@ -265,7 +285,7 @@ function PORecordModal({ mode, initial, onSave, onClose }) {
                       <input type="text" value={item.composition} onChange={(e) => updateItem(index, 'composition', e.target.value)} className={inputBase} placeholder="e.g., 100% Cotton" />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1">PO Qty</label>
+                      <label className="block text-xs font-semibold text-gray-600 uppercase tracking-wide mb-1">PI Qty</label>
                       <input type="number" step="0.01" min="0" value={item.poQty} onChange={(e) => updateItem(index, 'poQty', e.target.value)} className={`${inputBase} text-right font-mono`} />
                     </div>
                   </div>
@@ -314,7 +334,9 @@ function FilterPopover({ column, values, activeSet, anchorRect, onApply, onClose
 
   const spaceBelow = window.innerHeight - anchorRect.bottom;
   const openUpward = spaceBelow < 320 && anchorRect.top > 320;
-  const left = Math.min(anchorRect.left, window.innerWidth - POPOVER_WIDTH - 8);
+  // CHANGED: popover opens centered under the clicked column filter button
+  const centeredLeft = anchorRect.left + anchorRect.width / 2 - POPOVER_WIDTH / 2;
+  const left = Math.max(8, Math.min(centeredLeft, window.innerWidth - POPOVER_WIDTH - 8));
   const style = openUpward ? { left, bottom: window.innerHeight - anchorRect.top + 4, width: POPOVER_WIDTH } : { left, top: anchorRect.bottom + 4, width: POPOVER_WIDTH };
 
   const visibleValues = values.filter((v) => v.toLowerCase().includes(search.toLowerCase()));
@@ -425,6 +447,15 @@ const PurchaseOrderStatus = () => {
     const months = new Set();
     allData.forEach(item => { if (item.piDate) months.add(item.piDate.substring(0, 7)); });
     return Array.from(months).sort().reverse();
+  }, [allData]);
+
+  const supplierOptions = useMemo(() => {
+    const set = new Set();
+    allData.forEach((row) => {
+      const name = String(row.supplierName || '').trim();
+      if (name) set.add(name);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   }, [allData]);
 
   // FIXED: Updated to match the new API structure with movementTotals
@@ -870,7 +901,8 @@ const PurchaseOrderStatus = () => {
   const renderBodyCell = (col, i, item, stripe, rowSpan = 1) => {
     const frozen = isFrozen(i);
     const isPiLevel = PI_LEVEL_KEYS.includes(col.key);
-    const base = `border-b border-r border-gray-300 ${frozen ? `sticky z-10 ${stripe} group-hover:bg-yellow-50` : ''} ${isLastFrozen(i) ? FROZEN_EDGE_SHADOW : ''}`;
+    // CHANGED: teal grid borders (Summary style)
+    const base = `border-b border-r ${GRID_BORDER} ${frozen ? `sticky z-10 ${stripe} group-hover:bg-yellow-50` : ''} ${isLastFrozen(i) ? FROZEN_EDGE_SHADOW : ''}`;
     const style = frozen ? { left: LEFT_OFFSETS[i] } : undefined;
     const rowSpanAttr = rowSpan > 1 ? { rowSpan } : {};
     const alignAttr = isPiLevel && rowSpan > 1 ? { className: `${base} align-middle` } : { className: base };
@@ -911,7 +943,8 @@ const PurchaseOrderStatus = () => {
         <td key={col.key} {...alignAttr} style={style} {...rowSpanAttr}>
           <div className="p-0 select-none">
             <div className="flex items-center justify-between gap-2 px-3 py-2">
-              <span className="truncate text-gray-900">{item.piNo || '-'}</span>
+              {/* CHANGED: PI No wraps instead of truncating */}
+              <span className="min-w-0 whitespace-normal break-words text-gray-900">{item.piNo || '-'}</span>
               <div className="flex items-center gap-1 shrink-0">
                 <button 
                   onClick={(e) => { e.stopPropagation(); openAddChallanModal(item.piNo); }} 
@@ -944,7 +977,8 @@ const PurchaseOrderStatus = () => {
     }
     return (
       <td key={col.key} {...alignAttr} style={style} {...rowSpanAttr}>
-        <span className={`block px-3 py-2 text-gray-900 ${col.numeric ? 'text-right font-mono tabular-nums' : 'truncate'}`}>
+        {/* CHANGED: text columns wrap (no truncate); numbers stay on one line */}
+        <span className={`block px-3 py-2 text-gray-900 ${col.numeric ? 'text-right font-mono tabular-nums whitespace-nowrap' : 'whitespace-normal break-words'}`}>
           {col.key === 'piDate' ? fmtDate(item[col.key]) : (col.numeric ? fmt(Number(item[col.key]) || 0) : (item[col.key] || '-'))}
         </span>
       </td>
@@ -969,7 +1003,7 @@ const PurchaseOrderStatus = () => {
       <CustomConfirmModal isOpen={deleteConfirm.isOpen} message="Are you sure you want to remove this newly added row? This action cannot be undone." onConfirm={confirmDelete} onCancel={() => setDeleteConfirm({ isOpen: false, id: null })} />
 
       {poModal && (
-        <PORecordModal key={`${poModal.mode}-${poModal.record.id}`} mode={poModal.mode} initial={poModal.record} onSave={handlePOModalSave} onClose={() => setPoModal(null)} />
+        <PORecordModal key={`${poModal.mode}-${poModal.record.id}`} mode={poModal.mode} initial={poModal.record} onSave={handlePOModalSave} onClose={() => setPoModal(null)} supplierOptions={supplierOptions} />
       )}
 
       {challanModal && (
@@ -1014,8 +1048,8 @@ const PurchaseOrderStatus = () => {
           {searchInput.length > 0 && (
             <button onClick={handleClear} className="px-4 py-2 bg-gray-100 text-gray-700 text-sm font-medium rounded-md hover:bg-gray-200 transition-colors border border-gray-300 flex items-center gap-1.5"><IconX /> Clear</button>
           )}
-          <button onClick={openAddPOModal} className="px-3 py-2 bg-emerald-600 text-white text-sm font-medium rounded-md hover:bg-emerald-700 transition-colors flex items-center gap-1.5"><IconPlus /> Add PO</button>
-          <button onClick={() => openAddChallanModal(null)} className="px-3 py-2 bg-indigo-600 text-white text-sm font-medium rounded-md hover:bg-indigo-700 transition-colors flex items-center gap-1.5"><IconFilePlus /> Add Challan</button>
+          <button onClick={openAddPOModal} className="px-3 py-2 bg-emerald-600 text-white text-sm font-medium rounded-md hover:bg-emerald-700 transition-colors flex items-center gap-1.5"><IconPlus /> Add PI</button>
+          {/* <button onClick={() => openAddChallanModal(null)} className="px-3 py-2 bg-indigo-600 text-white text-sm font-medium rounded-md hover:bg-indigo-700 transition-colors flex items-center gap-1.5"><IconFilePlus /> Add Challan</button> */}
           
           {isDirty && (
             <button onClick={handleSave} className="px-3 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700 transition-colors flex items-center gap-1.5 animate-pulse"><IconSave /> Save & Submit</button>
@@ -1042,7 +1076,8 @@ const PurchaseOrderStatus = () => {
               <tr>
                 {ALL_COLS.map((col, i) => {
                   const frozen = isFrozen(i);
-                  const thBase = `sticky top-0 ${frozen ? 'z-40' : 'z-30'} border-b border-r border-gray-300 bg-gray-100 ${isLastFrozen(i) ? FROZEN_EDGE_SHADOW : ''}`;
+                  // CHANGED: peach header with teal grid borders (Summary style)
+                  const thBase = `sticky top-0 ${frozen ? 'z-40' : 'z-30'} border-b border-r ${GRID_BORDER} ${HEADER_BG} ${isLastFrozen(i) ? FROZEN_EDGE_SHADOW : ''}`;
                   const thStyle = frozen ? { left: LEFT_OFFSETS[i] } : undefined;
 
                   if (col.key === '__auth') return <th key={col.key} className={`${thBase} px-2 py-3 text-center font-bold text-gray-700 uppercase text-xs align-top`} style={thStyle}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" className="mx-auto text-gray-600"><path d="M4 12.5l5.5 5.5L20 7" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" /></svg></th>;
@@ -1053,7 +1088,7 @@ const PurchaseOrderStatus = () => {
                     <th key={col.key} className={`${thBase} px-2 py-3 text-left font-bold text-gray-700 uppercase text-xs align-top`} style={thStyle}>
                       <div className="flex items-start justify-between gap-1">
                         <span className={`whitespace-normal break-words leading-tight ${col.numeric ? 'text-right w-full' : ''}`}>{col.label}</span>
-                        <button onClick={(e) => { if (openFilterCol === col.key) closeFilter(); else { setFilterAnchorRect(e.currentTarget.getBoundingClientRect()); setOpenFilterCol(col.key); } }} className={`shrink-0 p-1 rounded mt-0.5 ${isFiltered ? 'bg-blue-100' : 'hover:bg-gray-200'}`} title={`Filter ${col.label}`}><IconFilter active={isFiltered} /></button>
+                        <button onClick={(e) => { if (openFilterCol === col.key) closeFilter(); else { setFilterAnchorRect(e.currentTarget.closest('th').getBoundingClientRect()); setOpenFilterCol(col.key); } }} className={`shrink-0 p-1 rounded mt-0.5 ${isFiltered ? 'bg-blue-100' : 'hover:bg-orange-200'}`} title={`Filter ${col.label}`}><IconFilter active={isFiltered} /></button>
                       </div>
                       {openFilterCol === col.key && (<FilterPopover column={col} values={uniqueValues[col.key]} activeSet={filters[col.key]} anchorRect={filterAnchorRect} onApply={(set) => applyFilter(col.key, set)} onClose={closeFilter} />)}
                     </th>
@@ -1063,7 +1098,8 @@ const PurchaseOrderStatus = () => {
             </thead>
             <tbody>
               {groupedData.length > 0 ? groupedData.map((group, groupIndex) => {
-                const stripe = groupIndex % 2 === 0 ? 'bg-white' : 'bg-gray-50';
+                // CHANGED: white body cells (Summary style)
+                const stripe = 'bg-white';
                 return group.map((item, rowIndex) => {
                   const isFirstInGroup = rowIndex === 0;
                   const rowSpan = group.length;
@@ -1088,10 +1124,10 @@ const PurchaseOrderStatus = () => {
             </tbody>
             <tfoot>
               <tr>
-                <td colSpan={FROZEN_COUNT} className={`sticky z-40 px-3 text-right text-sm font-bold text-gray-800 border-t-2 border-r border-b border-gray-400 uppercase tracking-wider bg-gray-100 ${FROZEN_EDGE_SHADOW}`} style={{ left: 0, ...footerCellStyle }}>Footer Sub-Total:</td>
-                {FIRST_NUMERIC_IDX - FROZEN_COUNT > 0 && <td colSpan={FIRST_NUMERIC_IDX - FROZEN_COUNT} className="sticky z-30 border-t-2 border-r border-b border-gray-400 bg-gray-100" style={footerCellStyle} />}
+                <td colSpan={FROZEN_COUNT} className={`sticky z-40 px-3 text-right text-sm font-bold text-gray-800 border-t-2 border-r border-b ${GRID_BORDER} uppercase tracking-wider ${HEADER_BG} ${FROZEN_EDGE_SHADOW}`} style={{ left: 0, ...footerCellStyle }}>Footer Sub-Total:</td>
+                {FIRST_NUMERIC_IDX - FROZEN_COUNT > 0 && <td colSpan={FIRST_NUMERIC_IDX - FROZEN_COUNT} className={`sticky z-30 border-t-2 border-r border-b ${GRID_BORDER} ${HEADER_BG}`} style={footerCellStyle} />}
                 {NUMERIC_KEYS.map((key) => (
-                  <td key={key} className={`sticky z-30 px-3 text-right text-sm font-bold border-t-2 border-r border-b border-gray-400 whitespace-nowrap font-mono tabular-nums bg-green-50 ${
+                  <td key={key} className={`sticky z-30 px-3 text-right text-sm font-bold border-t-2 border-r border-b ${GRID_BORDER} whitespace-nowrap font-mono tabular-nums ${HEADER_BG} ${
                     key === 'pendingReceivedQty'
                       ? (filteredTotals.pendingReceivedQty > 0 ? 'text-red-600' : 'text-green-600')
                       : 'text-gray-800'
@@ -1099,7 +1135,7 @@ const PurchaseOrderStatus = () => {
                     {fmt(filteredTotals[key])}
                   </td>
                 ))}
-                <td className="sticky z-30 border-t-2 border-r border-b border-gray-400 bg-gray-100" style={footerCellStyle} />
+                <td className={`sticky z-30 border-t-2 border-r border-b ${GRID_BORDER} ${HEADER_BG}`} style={footerCellStyle} />
               </tr>
             </tfoot>
           </table>

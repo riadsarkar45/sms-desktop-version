@@ -1,4 +1,3 @@
-
 import { AlertCircle, Package, Plus, Save, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFetchData } from "../../hooks/fetch";
@@ -148,6 +147,7 @@ export function ChallanRecordModal({ onSave, onClose, piNo }) {
     const [showErrors, setShowErrors] = useState(false);
     const [saving, setSaving] = useState(false);
     const [saveError, setSaveError] = useState("");
+    const [selectedKey, setSelectedKey] = useState("");
 
     const tmpCounter = useRef(0);
 
@@ -322,6 +322,8 @@ export function ChallanRecordModal({ onSave, onClose, piNo }) {
             : raw || "Item";
     };
 
+    const fmtQty = (n) => (Number.isFinite(Number(n)) ? Number(n).toFixed(2) : "0.00");
+
     return (
         <div
             className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-2 sm:p-4"
@@ -381,38 +383,79 @@ export function ChallanRecordModal({ onSave, onClose, piNo }) {
                         </p>
                     )}
 
-                    {piData.map((pi, pIdx) => (
-                        <section
-                            key={pi?.id ?? pi?.piNo ?? pIdx}
-                            className="bg-white rounded-lg border border-slate-200"
-                        >
-                            {/* PI INFORMATION */}
-                            <dl className="grid grid-cols-2 md:grid-cols-5 gap-x-4 gap-y-3 p-4 border-b border-slate-200">
-                                <InfoCell label="PI no." value={pi?.piNo} />
+                    {piData.map((pi, pIdx) => {
+                        const piItems = pi?.items ?? [];
+                        const piKeys = piItems.map((item, iIdx) =>
+                            itemKeyOf(pi, pIdx, item, iIdx)
+                        );
+                        const sectionSelectedKey = piKeys.includes(selectedKey)
+                            ? selectedKey
+                            : "";
+                        const selectedIdx = piKeys.indexOf(sectionSelectedKey);
+                        const selectedItem =
+                            selectedIdx >= 0 ? piItems[selectedIdx] : null;
+                        const selectedList = sectionSelectedKey
+                            ? rows[sectionSelectedKey] ?? []
+                            : [];
 
-                                <InfoCell
-                                    label="PI date"
-                                    value={pi?.piDate ? String(pi.piDate).slice(0, 10) : ""}
-                                />
+                        return (
+                            <section
+                                key={pi?.id ?? pi?.piNo ?? pIdx}
+                                className="bg-white rounded-lg border border-slate-200"
+                            >
+                                {/* PI INFORMATION */}
+                                <dl className="grid grid-cols-2 md:grid-cols-5 gap-x-4 gap-y-3 p-4 border-b border-slate-200">
+                                    <InfoCell label="PI no." value={pi?.piNo} />
 
-                                <InfoCell label="PO no." value={pi?.poNo} />
+                                    <InfoCell
+                                        label="PI date"
+                                        value={pi?.piDate ? String(pi.piDate).slice(0, 10) : ""}
+                                    />
 
-                                <InfoCell label="LC no." value={pi?.lcNo} />
+                                    <InfoCell label="PO no." value={pi?.poNo} />
 
-                                <InfoCell
-                                    label="Supplier"
-                                    value={pi?.supplierName}
-                                />
-                            </dl>
+                                    <InfoCell label="LC no." value={pi?.lcNo} />
 
-                            {/* ITEMS */}
-                            <div className="p-4 space-y-5">
-                                {(pi?.items ?? []).map((item, iIdx) => {
-                                    const key = itemKeyOf(pi, pIdx, item, iIdx);
-                                    const list = rows[key] ?? [];
+                                    <InfoCell
+                                        label="Supplier"
+                                        value={pi?.supplierName}
+                                    />
+                                </dl>
 
-                                    return (
-                                        <div key={key}>
+                                {/* ITEMS */}
+                                <div className="p-4 space-y-4">
+                                    {/* PO QTY DROPDOWN */}
+                                    <div>
+                                        <label className="block text-xs font-semibold text-slate-600 uppercase tracking-wide mb-1">
+                                            Select PI Qty
+                                        </label>
+
+                                        <select
+                                            aria-label="Select PO Qty"
+                                            value={sectionSelectedKey}
+                                            onChange={(e) => setSelectedKey(e.target.value)}
+                                            className={`${inputCls} border-slate-300 max-w-xl`}
+                                        >
+                                            <option value="">
+                                                Select yarn / PI Qty to receive against
+                                            </option>
+
+                                            {piItems.map((item, iIdx) => (
+                                                <option key={piKeys[iIdx]} value={piKeys[iIdx]}>
+                                                    {getCompName(item)} — PI Qty: {fmtQty(item?.poQty)}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </div>
+
+                                    {!selectedItem && (
+                                        <p className="text-sm text-slate-500">
+                                            Select a PI Qty above to add challans.
+                                        </p>
+                                    )}
+
+                                    {selectedItem && (
+                                        <div key={sectionSelectedKey}>
                                             <div className="flex items-center justify-between mb-2">
                                                 <div className="flex items-center gap-2 min-w-0">
                                                     <Package
@@ -421,13 +464,20 @@ export function ChallanRecordModal({ onSave, onClose, piNo }) {
                                                     />
 
                                                     <span className="text-sm font-medium text-slate-900 truncate">
-                                                        {getCompName(item)}
+                                                        {getCompName(selectedItem)}
+                                                    </span>
+
+                                                    <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-xs font-semibold">
+                                                        PO Qty:
+                                                        <span className="font-mono tabular-nums">
+                                                            {fmtQty(selectedItem?.poQty)}
+                                                        </span>
                                                     </span>
                                                 </div>
 
                                                 <button
                                                     type="button"
-                                                    onClick={() => addRow(key)}
+                                                    onClick={() => addRow(sectionSelectedKey)}
                                                     className="inline-flex items-center gap-1 h-8 px-2.5 rounded-md text-sm font-medium text-indigo-700 hover:bg-indigo-50 shrink-0"
                                                 >
                                                     <Plus size={15} />
@@ -435,37 +485,37 @@ export function ChallanRecordModal({ onSave, onClose, piNo }) {
                                                 </button>
                                             </div>
 
-                                            {list.length === 0 ? (
+                                            {selectedList.length === 0 ? (
                                                 <button
                                                     type="button"
-                                                    onClick={() => addRow(key)}
+                                                    onClick={() => addRow(sectionSelectedKey)}
                                                     className="w-full py-4 rounded-md border border-dashed border-slate-300 text-sm text-slate-500 hover:border-indigo-400 hover:text-indigo-700"
                                                 >
                                                     Add a challan for this yarn.
                                                 </button>
                                             ) : (
                                                 <div className="space-y-2 overflow-x-auto pb-1">
-                                                    {list.map((row) => (
+                                                    {selectedList.map((row) => (
                                                         <ChallanRow
                                                             key={row.rid}
                                                             row={row}
                                                             showErrors={showErrors}
                                                             onChange={(f, v) =>
-                                                                updateRow(key, row.rid, f, v)
+                                                                updateRow(sectionSelectedKey, row.rid, f, v)
                                                             }
                                                             onRemove={() =>
-                                                                removeRow(key, row.rid)
+                                                                removeRow(sectionSelectedKey, row.rid)
                                                             }
                                                         />
                                                     ))}
                                                 </div>
                                             )}
                                         </div>
-                                    );
-                                })}
-                            </div>
-                        </section>
-                    ))}
+                                    )}
+                                </div>
+                            </section>
+                        );
+                    })}
 
                     {showErrors && invalidCount > 0 && (
                         <div className="flex items-center gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2">
@@ -495,23 +545,27 @@ export function ChallanRecordModal({ onSave, onClose, piNo }) {
                     </span>
 
                     <div className="flex items-center gap-2">
-                        <button
-                            type="button"
-                            onClick={requestClose}
-                            className="h-9 px-4 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
-                        >
-                            {isDirty ? "Discard" : "Close"}
-                        </button>
+                        {isDirty && (
+                            <>
+                                <button
+                                    type="button"
+                                    onClick={requestClose}
+                                    className="h-9 px-4 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50"
+                                >
+                                    Discard
+                                </button>
 
-                        <button
-                            type="button"
-                            onClick={handleSave}
-                            disabled={!isDirty || saving}
-                            className="h-9 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed"
-                        >
-                            <Save size={15} />
-                            {saving ? "Saving…" : "Save challans"}
-                        </button>
+                                <button
+                                    type="button"
+                                    onClick={handleSave}
+                                    disabled={!isDirty || saving}
+                                    className="h-9 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-white bg-indigo-600 rounded-md hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed"
+                                >
+                                    <Save size={15} />
+                                    {saving ? "Saving…" : "Save challans"}
+                                </button>
+                            </>
+                        )}
                     </div>
                 </div>
             </div>

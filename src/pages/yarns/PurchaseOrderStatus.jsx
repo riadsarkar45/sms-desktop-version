@@ -92,6 +92,7 @@ const CustomConfirmModal = ({ isOpen, message, onConfirm, onCancel }) => {
 /* ----------------------------- Column definitions ----------------------------- */
 const COLUMNS = [
   { key: 'authorized', label: 'STATUS', width: 130, type: 'boolean', getDisplay: (item) => (item.authorized ? 'Authorized' : 'Open') },
+  { key: 'Sales Contract / Master LC', label: 'Sales Contract / Master LC.', width: 180, type: 'text' },
   { key: 'piNo', label: 'PI NO.', width: 200, type: 'text' },
   { key: 'piDate', label: 'PI DATE', width: 110, type: 'date' },
   { key: 'lcNo', label: 'B2B LC NO.', width: 100, type: 'text' },

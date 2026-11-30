@@ -52,6 +52,7 @@ import DailyTransaction from "../pages/mis/party.stock/DailyTransaction";
 import InTransit from "../pages/movement/In-Transit";
 import YarnDyeing from "../pages/movement/YarnDyed";
 import SystemMonitor from "../pages/monitoring/SystemMonitor";
+import MasterLc from "../pages/mis/MasterLc";
 
 const routers = createBrowserRouter([
   {
@@ -281,6 +282,10 @@ const routers = createBrowserRouter([
               {
                 path: "challan/yarn-dyed",
                 element: <YarnDyeing/>,
+              },
+              {
+                path: "master-lc",
+                element: <MasterLc/>,
               },
 
             ],

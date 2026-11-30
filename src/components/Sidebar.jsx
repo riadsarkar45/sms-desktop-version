@@ -44,6 +44,7 @@ import {
   LogOut,
   Move,
   Move3D,
+  DollarSign,
 } from "lucide-react";
 
 import UseUserRoles from "../hooks/all-users/UseUserRoles";
@@ -75,6 +76,7 @@ const PAGE_TITLES = {
   "/dashboard/home": "Dashboard",
   "/dashboard/system-monitor": "System Monitor",
 
+  
   "/dashboard/yarn": "Yarn Purchase",
   "/dashboard/spinning-yarn-movement": "Yarn Movement Spinning",
   "/dashboard/yarn/movement": "Raw Yarn Movement",
@@ -615,6 +617,7 @@ export default function Sidebar() {
   // ----------------------------------------------
 
   const yarnItems = [
+    
     {
       label: "Yarn Purchase",
       path: "/dashboard/yarn",
@@ -824,6 +827,11 @@ export default function Sidebar() {
     const misItems = sections.mis
     ? [
       {
+      label: "Master Lc / Sales-Contract",
+      path: "/dashboard/master-lc",
+      icon: DollarSign,
+    },
+      {
       label: "Quarterly Balance",
       path: "/dashboard/quarterly-balance",
       permission: "knittingOrder",
@@ -890,6 +898,7 @@ export default function Sidebar() {
       path: "/dashboard/style-requirement",
       permission: sections.styleRequirements?.bookingView === true,
     },
+    
     {
       id: "compare-stock",
       label: "Compare Stock",
@@ -1027,6 +1036,7 @@ export default function Sidebar() {
     "/dashboard/aop-order": "AOP Orders",
 
     "/dashboard/style-requirement": "Styles",
+    "/dashboard/yarn": "Master Lc / Sales-Con.",
     "/dashboard/factory-balance-comparison": "Compare Stock",
     "/dashboard/report-studio": "Report Studio",
 

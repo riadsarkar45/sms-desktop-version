@@ -17,7 +17,7 @@ const prettyOrderType = (t) => {
 
 const norm = (v) => String(v ?? "").trim().toLowerCase();
 
-// NEW: treat "", null, "NULL" as empty
+// treat "", null, "NULL" as empty
 const isEmptyValue = (v) => {
   const s = String(v ?? "").trim();
   return s === "" || s.toUpperCase() === "NULL";
@@ -25,6 +25,14 @@ const isEmptyValue = (v) => {
 
 const GREY_FABRIC_RECEIVED = "Grey Fabric Received";
 const GREY_DELIVERY = "Grey Delivery";
+
+// NEW: factories offered in the "To Factory" dropdown for receive-type deliveries
+const RECEIVE_TO_FACTORIES = [
+  "ADVANCED COMPOSITE",
+  "APPAREL TODAY",
+  "MANGO TEX",
+  "SM SOURCING",
+];
 
 // Delivery types available per order type.
 const DELIVERY_TYPES_BY_ORDER = {
@@ -54,6 +62,12 @@ const isReceiveOrReturnType = (deliveryType) => {
   if (!deliveryType) return false;
   const t = deliveryType.toLowerCase();
   return t.includes("received") || t.includes("return");
+};
+
+// NEW: receive types only (not return) -> "To Factory" becomes a dropdown
+const isReceiveType = (deliveryType) => {
+  if (!deliveryType) return false;
+  return String(deliveryType).toLowerCase().includes("received");
 };
 
 // Internal processing steps — toFactory/fromFactory not required.
@@ -110,7 +124,7 @@ const flattenDeliveries = (workOrders) => {
         factoryName: wo.factoryName,
         composition: comp.composition || "—",
         color: comp.color || "—",
-        // NEW: per-composition lot & yarn count
+        // per-composition lot & yarn count
         lotNo: isEmptyValue(comp.lotNo) ? "" : String(comp.lotNo).trim(),
         yarnCount: isEmptyValue(comp.yarnCount) ? "" : String(comp.yarnCount).trim(),
         piId: isEmptyValue(comp.piId) ? "" : String(comp.piId).trim(),
@@ -247,7 +261,7 @@ const LinkedCompositionStrip = ({ details, selectedId, knittingFactory, pendingQ
               {item.composition && <InfoPill label="Composition" value={item.composition} />}
               {item.color && <InfoPill label="Color" value={item.color} />}
 
-              {/* NEW: lot & yarn count of the linked composition */}
+              {/* lot & yarn count of the linked composition */}
               {!isEmptyValue(item.lotNo) && <InfoPill label="Lot" value={item.lotNo} />}
               {!isEmptyValue(item.yarnCount) && <InfoPill label="Count" value={item.yarnCount} />}
 
@@ -297,6 +311,7 @@ const LinkedCompositionStrip = ({ details, selectedId, knittingFactory, pendingQ
     </div>
   );
 };
+
 const DeliveryRowInputs = ({
   row,
   group,
@@ -314,6 +329,15 @@ const DeliveryRowInputs = ({
   const fromFactoryValue = rowChangedField.fromFactory ?? defaults.fromFactory;
 
   const factoryOptional = isFactoryOptional(rowChangedField.deliveryType);
+
+  // NEW: receive types -> "To Factory" is a dropdown of the allowed factories.
+  // If the current value isn't in the list (e.g. picked from a linked composition),
+  // it is added as an extra option so it never disappears from the field.
+  const isReceive = isReceiveType(rowChangedField.deliveryType);
+  const toFactoryOptions = [...RECEIVE_TO_FACTORIES];
+  if (toFactoryValue && !toFactoryOptions.includes(toFactoryValue)) {
+    toFactoryOptions.push(toFactoryValue);
+  }
 
   return (
     <div className="flex flex-wrap gap-2 items-end">
@@ -368,19 +392,40 @@ const DeliveryRowInputs = ({
 
       <div className="flex flex-col gap-1">
         <span className={`text-[9px] uppercase tracking-wider ${factoryOptional ? "text-gray-300" : "text-gray-400"}`}>
-          {orderType === "aopOrder" && "Aop Factory"}
-          {orderType === "dyeingOrder" && "Dyeing Factory"}
-          {orderType === "knittingOrder" && "Knitting Factory"}
+          {isReceive ? (
+            "To Factory"
+          ) : (
+            <>
+              {orderType === "aopOrder" && "Aop Factory"}
+              {orderType === "dyeingOrder" && "Dyeing Factory"}
+              {orderType === "knittingOrder" && "Knitting Factory"}
+            </>
+          )}
           {factoryOptional && " (optional)"}
         </span>
-        <input
-          onChange={(e) => handleEditOnChange(row.yarnId, e)}
-          name="toFactory"
-          value={toFactoryValue}
-          className="outline-none border border-gray-200 p-3 rounded-md w-40 text-xs"
-          type="text"
-          placeholder="To Factory"
-        />
+
+        {isReceive ? (
+          <select
+            onChange={(e) => handleEditOnChange(row.yarnId, e)}
+            name="toFactory"
+            value={toFactoryValue}
+            className="outline-none border border-gray-200 p-3 rounded-md w-40 text-xs bg-white"
+          >
+            <option value="">Select factory</option>
+            {toFactoryOptions.map((name) => (
+              <option key={name} value={name}>{name}</option>
+            ))}
+          </select>
+        ) : (
+          <input
+            onChange={(e) => handleEditOnChange(row.yarnId, e)}
+            name="toFactory"
+            value={toFactoryValue}
+            className="outline-none border border-gray-200 p-3 rounded-md w-40 text-xs"
+            type="text"
+            placeholder="To Factory"
+          />
+        )}
       </div>
 
       <div className="flex flex-col gap-1">
@@ -448,6 +493,7 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
     groups[key].rows.push(row);
     return groups;
   }, {});
+
   // Batch aggregation is ONLY for Knitting's "Grey Fabric Received".
   // Dyeing's existing "Grey Received" workflow remains per-composition.
   const greyReceivedRows = visibleRows.filter((row) =>
@@ -596,7 +642,8 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
       matchingRows.forEach((item) => {
         if (item.yarnId !== row.yarnId) {
           handleEditOnChange(item.yarnId, {
-            target: { name: "deliveryType", value: GREY_FABRIC_RECEIVED, type: "text" },          });
+            target: { name: "deliveryType", value: GREY_FABRIC_RECEIVED, type: "text" },
+          });
         }
       });
       setOpenYarnIds((prev) => new Set([...prev, ...matchingRows.map((item) => item.yarnId)]));
@@ -744,10 +791,10 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
       deliveryQty: parsedQty,
       finishReceivedQty: parsedFinishQty,
       deliveries: finalDeliveries,
-      // NEW: lot & yarn count of this composition row
+      // lot & yarn count of this composition row
       lotNo: row.lotNo || "",
       yarnCount: row.yarnCount || "",
-      piId: row.piId
+      piId: row.piId,
     };
 
     const factoryOptional = isFactoryOptional(rowChangedField.deliveryType);
@@ -783,7 +830,7 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
             fromFactory: fullPayload.fromFactory, // knitting factory
             toFactory: fullPayload.toFactory,     // selected dyeing factory
             factoryOptional: false,
-            // NEW: the grey fabric lot being sent comes from this knitting row
+            // the grey fabric lot being sent comes from this knitting row
             lotNo: row.lotNo || "",
             yarnCount: row.yarnCount || "",
             piId: row.piId,
@@ -895,7 +942,8 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
     }
 
     for (const row of rowsToSubmit) {
-      const payload = payloadsByYarnId[row.yarnId];      await handleSubmit(
+      const payload = payloadsByYarnId[row.yarnId];
+      await handleSubmit(
         row.yarnId,
         row.isGreyReceivedAggregate ? payload.workOrderIds : row.workOrderId,
         payload
@@ -1001,7 +1049,7 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
                         {row.color}
                       </span>
 
-                      {/* NEW: Lot No */}
+                      {/* Lot No */}
                       {row.lotNo && (
                         <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800">
                           <span className="text-amber-500 font-medium">Lot</span>
@@ -1009,7 +1057,7 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
                         </span>
                       )}
 
-                      {/* NEW: Yarn Count */}
+                      {/* Yarn Count */}
                       {row.yarnCount && (
                         <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-1 rounded-full bg-sky-50 border border-sky-200 text-sky-800">
                           <span className="text-sky-500 font-medium">Count</span>

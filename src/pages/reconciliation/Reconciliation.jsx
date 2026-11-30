@@ -34,6 +34,16 @@ const LAST_STICKY_INDEX = STICKY_COL_WIDTHS.length - 1;
 
 const FIXED_COLUMN_COUNT = 29;
 
+// NEW: grade-wise leftover keys. Physical Found Leftover = A-grade + B-grade
+const GRADE_LEFTOVER_KEYS = ["aGradeLeftover", "bGradeLeftover"];
+
+// NEW: kg fields keep 2 decimals, pcs fields are whole numbers
+const toStoredNum = (field, v) => {
+    const n = Number(v);
+    if (isNaN(n)) return 0;
+    return field?.decimal ? Math.round(n * 100) / 100 : Math.round(n);
+};
+
 // ── Shared calculation helpers (same logic as Summary.jsx) ───────────────────
 const safeNum = (val) => {
     if (val === undefined || val === null || val === '') return 0;
@@ -315,6 +325,7 @@ const Reconciliation = () => {
         zIndex: 30,
     });
 
+    // CHANGED: 5 new headers added after "REMARKS"
     const YARN_TABLE_HEADERS = [
         "", "DATE OF RECONCILIATION", "BUYER NAME", "JOB NO", "STYLE", "COLOR", "COMPOSITION", "ORDER QTY", "ADDITIONAL QTY", "MANUFACTURING UNIT",
         "FINISH REQUIRE QTY", "YARN REQUIRE QTY", "YARN DELIVERY",
@@ -328,7 +339,8 @@ const Reconciliation = () => {
         "RECEIVED SHORT & EXCESS", "CUTTING TO SEWING", "NOT POSSIBLE TO INPUT", "REJECTED CUT PANEL FOUND",
         "SEWING INPUT", "INPUT SHORT/EXCESS", "SEWING OUTPUT", "OUTPUT SHORT/EXCESS", "FINISH INPUT",
         "FINISH OUTPUT", "SHORT/EXCESS", "PACKING INPUT", "PACKING OUTPUT", "SHIPPED QTY", "SHIPMENT EXCESS/SHORT",
-        "PLANNED LEFTOVER", "PHYSICAL FOUND LEFTOVER", "% PHYSICAL FOUND", "LEFT OVER SHORT/EX", "REMARKS"
+        "PLANNED LEFTOVER", "PHYSICAL FOUND LEFTOVER", "% PHYSICAL FOUND", "LEFT OVER SHORT/EX", "REMARKS",
+        "A-GRADE (LEFTOVER) PCS", "B-GRADE (LEFTOVER) PCS", "INTACT FABRIC (KG)", "CUT PCS (KG)", "REJECT PART (KG)"
     ];
 
     const FILTERABLE_COLS = {
@@ -341,6 +353,7 @@ const Reconciliation = () => {
 
     const JOB_LEVEL_FILTER_KEYS = new Set(["dateOfReconciliation"]);
 
+    // CHANGED: 5 new input fields added after "remarks" (decimal: true = kg field, keeps 2 decimals)
     const TRAILING_FIELDS = useMemo(() => [
         { key: "fabricIssueCuttingDept", type: "input" }, { key: "fabricIssuedShortExcess", type: "FORMULA" },
         { key: "cadConsumption", type: "FORMULA" }, { key: "plannedCuttingQty", type: "FORMULA" },
@@ -357,6 +370,12 @@ const Reconciliation = () => {
         { key: "plannedLeftOverQty", type: "FORMULA" }, { key: "physicalFoundLeftOver", type: "input" },
         { key: "percentPhysicalFoundLeftover", type: "FORMULA" }, { key: "leftOverShortExcess", type: "FORMULA" },
         { key: "remarks", type: "input" },
+        // NEW (after remarks)
+        { key: "aGradeLeftover", type: "input" },
+        { key: "bGradeLeftover", type: "input" },
+        { key: "intactFabricKg", type: "input", decimal: true },
+        { key: "cutPcsKg", type: "input", decimal: true },
+        { key: "rejectPartKg", type: "input", decimal: true },
     ], []);
 
     const TOTAL_COLS = FIXED_COLUMN_COUNT + TRAILING_FIELDS.length;
@@ -856,8 +875,17 @@ const Reconciliation = () => {
         });
     };
 
+    // CHANGED: when A-grade / B-grade changes, Physical Found Leftover = A + B is set automatically
     const handleInputChange = (jobNo, subRowIdx, fieldKey, value, rowKey) => {
-        setEditValues(prev => ({ ...prev, [`${jobNo}-${subRowIdx}-${fieldKey}`]: value }));
+        setEditValues(prev => {
+            const next = { ...prev, [`${jobNo}-${subRowIdx}-${fieldKey}`]: value };
+            if (GRADE_LEFTOVER_KEYS.includes(fieldKey)) {
+                const a = Number(next[`${jobNo}-${subRowIdx}-aGradeLeftover`]) || 0;
+                const b = Number(next[`${jobNo}-${subRowIdx}-bGradeLeftover`]) || 0;
+                next[`${jobNo}-${subRowIdx}-physicalFoundLeftOver`] = String(a + b);
+            }
+            return next;
+        });
     };
 
     const handleJobFieldChange = (jobNo, fieldKey, value) => {
@@ -978,9 +1006,9 @@ const Reconciliation = () => {
                         let num;
                         if (raw === undefined) {
                             const saved = com.reconciliation?.[field.key];
-                            num = saved != null ? Math.round(Number(saved)) : 0;
+                            num = saved != null ? toStoredNum(field, saved) : 0;
                         } else {
-                            num = raw === "" ? 0 : Math.round(Number(raw));
+                            num = raw === "" ? 0 : toStoredNum(field, raw);
                         }
                         rowPayload[field.key] = isNaN(num) ? 0 : num;
                     }
@@ -1231,7 +1259,9 @@ const Reconciliation = () => {
             // SL, Date, Buyer, Job, Style, Color, Composition, Order, Additional, Manu Unit
             const COL_WIDTHS = [6, 15, 16, 16, 16, 14, 26, 11, 12, 16];
             while (COL_WIDTHS.length < TOTAL_COLS) COL_WIDTHS.push(13);
-            COL_WIDTHS[TOTAL_COLS - 1] = 30; // remarks
+            // CHANGED: remarks is no longer the last column, so its index is found by key
+            const remarksColIdx = FIXED_COLUMN_COUNT + TRAILING_FIELDS.findIndex(f => f.key === "remarks");
+            COL_WIDTHS[remarksColIdx] = 30; // remarks
             for (let i = 0; i < TOTAL_COLS; i++) {
                 ws.getColumn(i + 1).width = COL_WIDTHS[i];
             }
@@ -1427,7 +1457,7 @@ const Reconciliation = () => {
                                 else if (seCols.has(c)) {
                                     cell.numFmt = NUMFMT_SHORT_EXCESS;
                                     styleShortExcessCell(cell, v);
-                                } else if (field.type === "FORMULA") cell.numFmt = NUMFMT_NUMBER;
+                                } else if (field.type === "FORMULA" || field.decimal) cell.numFmt = NUMFMT_NUMBER; // CHANGED: kg columns keep 2 decimals
                             }
                         }
                     }
@@ -2069,14 +2099,18 @@ const Reconciliation = () => {
                                                             </td>
                                                         );
                                                     }
+                                                    // CHANGED: step 0.01 for kg fields; Physical Found Leftover is read-only (= A-grade + B-grade)
+                                                    const isPhysicalLeftover = field.key === "physicalFoundLeftOver";
                                                     return (
                                                         <td key={`trail-${idx}`} className={`${cellClass} ${selectedCellClass(rowFlatIndex, colIndex)}`} style={cellStyle} {...cellProps(rowFlatIndex, colIndex)}>
                                                             <input
-                                                                className="w-full px-2 py-1.5 text-sm text-center font-semibold text-slate-900 bg-amber-100 border-2 border-[#47637a] rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                                                className={`w-full px-2 py-1.5 text-sm text-center font-semibold text-slate-900 bg-amber-100 border-2 border-[#47637a] rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-600 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none ${isPhysicalLeftover ? "!bg-slate-200 cursor-not-allowed" : ""}`}
                                                                 type="number"
-                                                                step="1"
+                                                                step={field.decimal ? "0.01" : "1"}
                                                                 placeholder="0"
                                                                 disabled={savingJob}
+                                                                readOnly={isPhysicalLeftover}
+                                                                title={isPhysicalLeftover ? "Auto = A-grade + B-grade leftover" : undefined}
                                                                 value={editValues[`${jobNo}-${i}-${field.key}`] ?? ""}
                                                                 onChange={(e) => handleInputChange(jobNo, i, field.key, e.target.value, rowKey)}
                                                             />

@@ -44,10 +44,12 @@ const IconX = () => (
 const COLUMNS = [
   { key: 'date', label: 'DATE', width: 130, type: 'date' },
   { key: 'challan', label: 'CHALLAN', width: 110, type: 'text' },
-  { key: 'piNo', label: 'PI NO', width: 130, type: 'text' },
+  { key: 'Sales Contract / Master LC', label: 'Sales Contract / Master LC', width: 180, type: 'text' },
+  { key: 'piNo', label: 'PI NO', width: 130, type: 'text' },  
   { key: 'lcNo', label: 'L/C NO', width: 100, type: 'text' },
   { key: 'supplierName', label: 'SUPPLIER NAME', width: 170, type: 'text' },
   { key: 'yarnCount', label: 'YARN COUNT', width: 110, type: 'text' },
+  { key: 'yarnLot', label: 'YARN LOT', width: 110, type: 'text' },
   { key: 'yarnComposition', label: 'YARN COMPOSITION', width: 170, type: 'text' },
   { key: 'yarnReceived', label: 'YARN RECEIVED', width: 140, type: 'text', numeric: true },
   { key: 'yarnReturned', label: 'YARN RETURNED', width: 140, type: 'text', numeric: true },

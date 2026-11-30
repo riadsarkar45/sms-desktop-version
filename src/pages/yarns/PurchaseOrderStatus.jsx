@@ -112,7 +112,7 @@ const PI_LEVEL_KEYS = ['authorized', 'piNo', 'piDate', 'lcNo', 'po', 'supplierNa
 const LEADING_COLS = [{ key: '__auth', width: 50 }, { key: '__actions', width: 70 }];
 const ALL_COLS = [...LEADING_COLS, ...COLUMNS];
 
-// CHANGED: frozen columns now run through the COMPOSITION column (was SUPPLIER NAME)
+// Frozen columns run through the COMPOSITION column
 const FROZEN_THROUGH_KEY = 'composition';
 const FROZEN_COUNT = ALL_COLS.findIndex((c) => c.key === FROZEN_THROUGH_KEY) + 1;
 const LEFT_OFFSETS = ALL_COLS.map((_, i) => ALL_COLS.slice(0, i).reduce((sum, c) => sum + c.width, 0));
@@ -123,9 +123,13 @@ const isLastFrozen = (i) => i === FROZEN_COUNT - 1;
 const FROZEN_EDGE_SHADOW = 'shadow-[2px_0_4px_-2px_rgba(0,0,0,0.25)]';
 const FOOTER_ROW_H = 44;
 
-// ADDED: Summary-style table colors (peach header/total row, teal grid borders, white body)
+// Summary-style table colors (peach header/total row, teal grid borders, white body)
 const HEADER_BG = 'bg-[#FCE4D6]';
 const GRID_BORDER = 'border-[#4DB6AC]';
+
+// Responsive table height settings
+const MIN_TABLE_HEIGHT = 300; // never shrink below this (px)
+const BOTTOM_RESERVE = 56; // space kept below the table for the "Showing X of Y" line + page padding (px)
 
 const getTodayISO = () => {
   const d = new Date();
@@ -334,7 +338,7 @@ function FilterPopover({ column, values, activeSet, anchorRect, onApply, onClose
 
   const spaceBelow = window.innerHeight - anchorRect.bottom;
   const openUpward = spaceBelow < 320 && anchorRect.top > 320;
-  // CHANGED: popover opens centered under the clicked column filter button
+  // Popover opens centered under the clicked column filter button
   const centeredLeft = anchorRect.left + anchorRect.width / 2 - POPOVER_WIDTH / 2;
   const left = Math.max(8, Math.min(centeredLeft, window.innerWidth - POPOVER_WIDTH - 8));
   const style = openUpward ? { left, bottom: window.innerHeight - anchorRect.top + 4, width: POPOVER_WIDTH } : { left, top: anchorRect.bottom + 4, width: POPOVER_WIDTH };
@@ -410,6 +414,10 @@ const PurchaseOrderStatus = () => {
   const [isDirty, setIsDirty] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
   const [newRowIds, setNewRowIds] = useState(() => new Set());
+  // NEW: ids of the rows the user selected / changed — only these are sent on Save
+  const [changedIds, setChangedIds] = useState(() => new Set());
+  // NEW: table height that adapts to the display size
+  const [tableHeight, setTableHeight] = useState(600);
   const [deleteConfirm, setDeleteConfirm] = useState({ isOpen: false, id: null });
   const axiosPrivate = useAxiosPrivate();
   const [poModal, setPoModal] = useState(null);
@@ -432,6 +440,34 @@ const PurchaseOrderStatus = () => {
   };
 
   const getColumnValue = (item, col) => (col.getDisplay ? col.getDisplay(item) : String(item[col.key]));
+
+  /* --- Auto-adjust table height to the display size --- */
+  useEffect(() => {
+    const updateHeight = () => {
+      const el = tableScrollRef.current;
+      if (!el) return;
+      const docTop = el.getBoundingClientRect().top + window.scrollY;
+      const available = window.innerHeight - docTop - BOTTOM_RESERVE;
+      setTableHeight(Math.max(MIN_TABLE_HEIGHT, Math.floor(available)));
+    };
+
+    updateHeight();
+    window.addEventListener('resize', updateHeight);
+    window.addEventListener('orientationchange', updateHeight);
+
+    // Re-measure when the layout above the table changes size (summary cards / toolbar wrapping)
+    let observer;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(updateHeight);
+      observer.observe(document.body);
+    }
+
+    return () => {
+      window.removeEventListener('resize', updateHeight);
+      window.removeEventListener('orientationchange', updateHeight);
+      if (observer) observer.disconnect();
+    };
+  }, [loading, allData.length, isDirty, savedFlash]);
 
   const uniqueValues = useMemo(() => {
     const map = {};
@@ -458,7 +494,7 @@ const PurchaseOrderStatus = () => {
     return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   }, [allData]);
 
-  // FIXED: Updated to match the new API structure with movementTotals
+  // Matches the API structure with movementTotals
   const flattenApiData = (apiData) => {
     if (!Array.isArray(apiData)) return [];
     return apiData.flatMap(pi => {
@@ -477,7 +513,7 @@ const PurchaseOrderStatus = () => {
           const received = Number(item.movementTotals?.ReceivedFromSpinning) || 0;
           const returned = Number(item.movementTotals?.ReturnToSpinning) || 0;
           const poQty = Number(item.poQty) || 0;
-          
+
           return {
             id: item.id,
             piId: pi.id,
@@ -568,6 +604,15 @@ const PurchaseOrderStatus = () => {
     closeFilter();
   };
 
+  // NEW: remember which row ids were selected/changed
+  const markChanged = (ids) => {
+    setChangedIds((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => next.add(id));
+      return next;
+    });
+  };
+
   const updateField = (id, key, rawValue) => {
     const col = COLUMNS.find((c) => c.key === key);
     const value = col && col.numeric ? (rawValue === '' ? '' : Number(rawValue)) : rawValue;
@@ -579,6 +624,8 @@ const PurchaseOrderStatus = () => {
       setAllData((prev) => prev.map((row) =>
         row.piNo === targetRow.piNo ? { ...row, [key]: boolValue } : row
       ));
+      // Authorization applies to the whole PI, so mark every row of this PI
+      markChanged(allData.filter((r) => r.piNo === targetRow.piNo).map((r) => r.id));
     } else {
       setAllData((prev) => prev.map((row) => {
         if (row.id !== id) return row;
@@ -591,6 +638,7 @@ const PurchaseOrderStatus = () => {
         }
         return updated;
       }));
+      markChanged([id]);
     }
     setIsDirty(true);
     setSavedFlash(false);
@@ -599,21 +647,21 @@ const PurchaseOrderStatus = () => {
   /* --- PO Modal Handlers --- */
   const openAddPOModal = () => {
     closeFilter();
-    setPoModal({ 
-      mode: 'add', 
-      record: { 
+    setPoModal({
+      mode: 'add',
+      record: {
         piNo: '', piDate: getTodayISO(), lcNo: '', po: '', supplierName: '', remarks: '', authorized: false,
         items: [{ yarnCount: '', composition: '', poQty: 0 }]
-      } 
+      }
     });
   };
 
   const openEditPOModal = (item) => {
     closeFilter();
     const allItemsForPi = allData.filter(r => r.piNo === item.piNo);
-    const header = { 
-      piNo: item.piNo, piDate: item.piDate, lcNo: item.lcNo, po: item.po, 
-      supplierName: item.supplierName, remarks: item.remarks, authorized: item.authorized 
+    const header = {
+      piNo: item.piNo, piDate: item.piDate, lcNo: item.lcNo, po: item.po,
+      supplierName: item.supplierName, remarks: item.remarks, authorized: item.authorized
     };
     const items = allItemsForPi.map(r => ({
       id: r.id, yarnCount: r.yarnCount, composition: r.composition, poQty: r.poQty,
@@ -644,7 +692,7 @@ const PurchaseOrderStatus = () => {
       try {
         const res = await axiosPrivate.post('/api/purchase-yarn-pi', apiPayload);
         console.log('✅ Added PO with multiple yarns:', res.data);
-        
+
         const maxId = allData.length > 0 ? Math.max(...allData.map((r) => r.id)) : 0;
         const newRows = formData.items.map((item, index) => {
           const poQty = Number(item.poQty) || 0;
@@ -656,7 +704,7 @@ const PurchaseOrderStatus = () => {
             authorized: false,
           };
         });
-        
+
         setAllData((prev) => [...newRows, ...prev]);
         const newIds = new Set(newRows.map(r => r.id));
         setNewRowIds((prev) => { const next = new Set(prev); newIds.forEach(id => next.add(id)); return next; });
@@ -699,7 +747,7 @@ const PurchaseOrderStatus = () => {
       try {
         const res = await axiosPrivate.put(`/api/purchase-orders/pi/${encodeURIComponent(formData.piNo)}`, apiPayload);
         console.log('✅ Updated PO:', res.data);
-        
+
         const maxId = allData.length > 0 ? Math.max(...allData.map((r) => r.id)) : 0;
         let nextId = maxId + 1;
         const newRows = formData.items.map((item) => {
@@ -726,12 +774,12 @@ const PurchaseOrderStatus = () => {
             };
           }
         });
-        
+
         setAllData((prev) => {
           const filtered = prev.filter(r => r.piNo !== formData.piNo);
           return [...newRows, ...filtered];
         });
-        
+
         setNewRowIds((prev) => { const next = new Set(prev); next.delete(formData.id); return next; });
       } catch (error) {
         console.error("❌ Failed to update PO:", error);
@@ -749,56 +797,56 @@ const PurchaseOrderStatus = () => {
   const openAddChallanModal = (targetPiNo) => {
     closeFilter();
     setPiNo(targetPiNo);
-    
+
     // Pre-fill data if a specific PI is targeted
     const existingItem = targetPiNo ? allData.find(r => r.piNo === targetPiNo) : null;
     const defaultPoQty = existingItem ? Number(existingItem.poQty) || 0 : 0;
 
-    setChallanModal({ 
-      mode: 'add', 
-      record: { 
-        id: Date.now(), 
-        date: new Date().toISOString().split('T')[0], 
-        challan: '', 
-        piNo: targetPiNo || '', 
-        lcNo: existingItem?.lcNo || '', 
-        supplierName: existingItem?.supplierName || '', 
-        yarnCount: existingItem?.yarnCount || '', 
-        yarnComposition: existingItem?.composition || '', 
-        compositionId: null, 
+    setChallanModal({
+      mode: 'add',
+      record: {
+        id: Date.now(),
+        date: new Date().toISOString().split('T')[0],
+        challan: '',
+        piNo: targetPiNo || '',
+        lcNo: existingItem?.lcNo || '',
+        supplierName: existingItem?.supplierName || '',
+        yarnCount: existingItem?.yarnCount || '',
+        yarnComposition: existingItem?.composition || '',
+        compositionId: null,
         poQty: defaultPoQty,
-        yarnReceived: 0, 
-        yarnReturned: 0, 
-        remarks: '' 
-      } 
+        yarnReceived: 0,
+        yarnReturned: 0,
+        remarks: ''
+      }
     });
   };
 
   const openEditChallanModal = (item) => {
     closeFilter();
-    setChallanModal({ 
-      mode: 'edit', 
-      record: { 
-        ...item, 
+    setChallanModal({
+      mode: 'edit',
+      record: {
+        ...item,
         yarnReceived: item.yarnReceivedFromSpinning || 0,
         yarnReturned: item.yarnReturnedToSpinning || 0
-      } 
+      }
     });
   };
 
   const closeChallanModal = () => setChallanModal(null);
 
   const handleChallanModalSave = (data) => {
-    setAllData((prev) => {
-      const existingIndex = prev.findIndex(r => r.id === data.id);
-      
-      if (existingIndex !== -1 && challanModal.mode === 'edit') {
-        return prev.map((row) => {
+    const isEdit = challanModal.mode === 'edit' && allData.some((r) => r.id === data.id);
+
+    if (isEdit) {
+      setAllData((prev) =>
+        prev.map((row) => {
           if (row.id === data.id) {
             const received = data.yarnReceived !== undefined ? Number(data.yarnReceived) : Number(row.yarnReceivedFromSpinning);
             const returned = data.yarnReturned !== undefined ? Number(data.yarnReturned) : Number(row.yarnReturnedToSpinning);
             const poQty = Number(data.poQty) !== 0 ? Number(data.poQty) : Number(row.poQty);
-            
+
             return {
               ...row,
               ...data,
@@ -809,24 +857,28 @@ const PurchaseOrderStatus = () => {
             };
           }
           return row;
-        });
-      } else {
-        const maxId = prev.length > 0 ? Math.max(...prev.map((r) => r.id || 0)) : 0;
-        const received = Number(data.yarnReceived) || 0;
-        const returned = Number(data.yarnReturned) || 0;
-        const poQty = Number(data.poQty) || 0;
-        
-        const newRow = {
-          ...data,
-          id: maxId + 1,
-          piNo: data.piNo || piNo || '',
-          yarnReceivedFromSpinning: received,
-          yarnReturnedToSpinning: returned,
-          pendingReceivedQty: poQty - received - returned,
-        };
-        return [newRow, ...prev];
-      }
-    });
+        })
+      );
+      markChanged([data.id]);
+    } else {
+      const maxId = allData.length > 0 ? Math.max(...allData.map((r) => r.id || 0)) : 0;
+      const newId = maxId + 1;
+      const received = Number(data.yarnReceived) || 0;
+      const returned = Number(data.yarnReturned) || 0;
+      const poQty = Number(data.poQty) || 0;
+
+      const newRow = {
+        ...data,
+        id: newId,
+        piNo: data.piNo || piNo || '',
+        yarnReceivedFromSpinning: received,
+        yarnReturnedToSpinning: returned,
+        pendingReceivedQty: poQty - received - returned,
+      };
+      setAllData((prev) => [newRow, ...prev]);
+      markChanged([newId]);
+    }
+
     setIsDirty(true);
     setSavedFlash(false);
     setChallanModal(null);
@@ -841,6 +893,7 @@ const PurchaseOrderStatus = () => {
     const id = deleteConfirm.id;
     setAllData((prev) => prev.filter((row) => row.id !== id));
     setNewRowIds((prev) => { const next = new Set(prev); next.delete(id); return next; });
+    setChangedIds((prev) => { const next = new Set(prev); next.delete(id); return next; });
     setIsDirty(true);
     setSavedFlash(false);
     setDeleteConfirm({ isOpen: false, id: null });
@@ -878,17 +931,26 @@ const PurchaseOrderStatus = () => {
   };
 
   const handleSave = async () => {
-    const submissionPayload = buildNestedPayload(allData);
-    console.log('🚀 FUNCTIONAL SUBMISSION PAYLOAD (Nested Structure):', JSON.stringify(submissionPayload, null, 2));
+    // CHANGED: only the selected / changed rows are sent, not the entire table
+    const selectedRows = allData.filter((row) => changedIds.has(row.id));
+
+    if (selectedRows.length === 0) {
+      setIsDirty(false);
+      return;
+    }
+
+    const submissionPayload = buildNestedPayload(selectedRows);
+    console.log('🚀 SUBMISSION PAYLOAD (selected rows only):', JSON.stringify(submissionPayload, null, 2));
 
     try {
       await axiosPrivate.post('/api/purchase-orders/bulk', submissionPayload);
       setIsDirty(false);
       setSavedFlash(true);
       setNewRowIds(new Set());
+      setChangedIds(new Set());
       alert(`✅ Successfully submitted ${submissionPayload.length} PI group(s) to the database!`);
       setTimeout(() => setSavedFlash(false), 3000);
-      
+
       const response = await fetchData('/api/yarn-purchase-data');
       const dataArray = response?.data ? response.data : response;
       setAllData(flattenApiData(dataArray));
@@ -901,7 +963,7 @@ const PurchaseOrderStatus = () => {
   const renderBodyCell = (col, i, item, stripe, rowSpan = 1) => {
     const frozen = isFrozen(i);
     const isPiLevel = PI_LEVEL_KEYS.includes(col.key);
-    // CHANGED: teal grid borders (Summary style)
+    // Teal grid borders (Summary style)
     const base = `border-b border-r ${GRID_BORDER} ${frozen ? `sticky z-10 ${stripe} group-hover:bg-yellow-50` : ''} ${isLastFrozen(i) ? FROZEN_EDGE_SHADOW : ''}`;
     const style = frozen ? { left: LEFT_OFFSETS[i] } : undefined;
     const rowSpanAttr = rowSpan > 1 ? { rowSpan } : {};
@@ -943,19 +1005,19 @@ const PurchaseOrderStatus = () => {
         <td key={col.key} {...alignAttr} style={style} {...rowSpanAttr}>
           <div className="p-0 select-none">
             <div className="flex items-center justify-between gap-2 px-3 py-2">
-              {/* CHANGED: PI No wraps instead of truncating */}
+              {/* PI No wraps instead of truncating */}
               <span className="min-w-0 whitespace-normal break-words text-gray-900">{item.piNo || '-'}</span>
               <div className="flex items-center gap-1 shrink-0">
-                <button 
-                  onClick={(e) => { e.stopPropagation(); openAddChallanModal(item.piNo); }} 
-                  className="p-1.5 rounded text-indigo-600 hover:bg-indigo-50 transition-colors" 
+                <button
+                  onClick={(e) => { e.stopPropagation(); openAddChallanModal(item.piNo); }}
+                  className="p-1.5 rounded text-indigo-600 hover:bg-indigo-50 transition-colors"
                   title="Add Challan for this PI"
                 >
                   <IconFilePlus />
                 </button>
-                <button 
-                  onClick={(e) => { e.stopPropagation(); openEditPOModal(item); }} 
-                  className="p-1.5 rounded text-blue-600 hover:bg-blue-50 transition-colors" 
+                <button
+                  onClick={(e) => { e.stopPropagation(); openEditPOModal(item); }}
+                  className="p-1.5 rounded text-blue-600 hover:bg-blue-50 transition-colors"
                   title="Modify PO"
                 >
                   <IconPen />
@@ -977,7 +1039,7 @@ const PurchaseOrderStatus = () => {
     }
     return (
       <td key={col.key} {...alignAttr} style={style} {...rowSpanAttr}>
-        {/* CHANGED: text columns wrap (no truncate); numbers stay on one line */}
+        {/* Text columns wrap (no truncate); numbers stay on one line */}
         <span className={`block px-3 py-2 text-gray-900 ${col.numeric ? 'text-right font-mono tabular-nums whitespace-nowrap' : 'whitespace-normal break-words'}`}>
           {col.key === 'piDate' ? fmtDate(item[col.key]) : (col.numeric ? fmt(Number(item[col.key]) || 0) : (item[col.key] || '-'))}
         </span>
@@ -1050,7 +1112,7 @@ const PurchaseOrderStatus = () => {
           )}
           <button onClick={openAddPOModal} className="px-3 py-2 bg-emerald-600 text-white text-sm font-medium rounded-md hover:bg-emerald-700 transition-colors flex items-center gap-1.5"><IconPlus /> Add PI</button>
           {/* <button onClick={() => openAddChallanModal(null)} className="px-3 py-2 bg-indigo-600 text-white text-sm font-medium rounded-md hover:bg-indigo-700 transition-colors flex items-center gap-1.5"><IconFilePlus /> Add Challan</button> */}
-          
+
           {isDirty && (
             <button onClick={handleSave} className="px-3 py-2 bg-blue-600 text-white text-sm font-medium rounded-md hover:bg-blue-700 transition-colors flex items-center gap-1.5 animate-pulse"><IconSave /> Save & Submit</button>
           )}
@@ -1069,14 +1131,15 @@ const PurchaseOrderStatus = () => {
       </div>
 
       <div className="bg-white border border-gray-200 shadow-sm overflow-hidden">
-        <div ref={tableScrollRef} onScroll={closeFilter} className="overflow-x-auto overflow-y-auto max-h-[600px]">
+        {/* CHANGED: height now adapts to the display size (was fixed max-h-[600px]) */}
+        <div ref={tableScrollRef} onScroll={closeFilter} className="overflow-x-auto overflow-y-auto" style={{ maxHeight: tableHeight }}>
           <table className="text-sm" style={{ borderCollapse: 'separate', borderSpacing: 0, tableLayout: 'fixed', width: '100%', minWidth: TABLE_MIN_WIDTH }}>
             <colgroup>{ALL_COLS.map((col, i) => (<col key={col.key} style={i === ALL_COLS.length - 1 ? undefined : { width: col.width }} />))}</colgroup>
             <thead>
               <tr>
                 {ALL_COLS.map((col, i) => {
                   const frozen = isFrozen(i);
-                  // CHANGED: peach header with teal grid borders (Summary style)
+                  // Peach header with teal grid borders (Summary style)
                   const thBase = `sticky top-0 ${frozen ? 'z-40' : 'z-30'} border-b border-r ${GRID_BORDER} ${HEADER_BG} ${isLastFrozen(i) ? FROZEN_EDGE_SHADOW : ''}`;
                   const thStyle = frozen ? { left: LEFT_OFFSETS[i] } : undefined;
 
@@ -1097,8 +1160,8 @@ const PurchaseOrderStatus = () => {
               </tr>
             </thead>
             <tbody>
-              {groupedData.length > 0 ? groupedData.map((group, groupIndex) => {
-                // CHANGED: white body cells (Summary style)
+              {groupedData.length > 0 ? groupedData.map((group) => {
+                // White body cells (Summary style)
                 const stripe = 'bg-white';
                 return group.map((item, rowIndex) => {
                   const isFirstInGroup = rowIndex === 0;

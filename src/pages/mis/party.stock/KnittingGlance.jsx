@@ -34,7 +34,7 @@ const shortExcess = (diff) => {
     return <span className="se-badge se-zero">{f}</span>;
 };
 
-const KnittingGlance = ({ rows = [], totals = {} }) => {
+const KnittingGlance = ({ rows = [], totals = {}, onRowClick, rowTitle }) => {
     if (!rows.length) {
         return (
             <tbody>
@@ -46,6 +46,8 @@ const KnittingGlance = ({ rows = [], totals = {} }) => {
             </tbody>
         );
     }
+
+    const clickable = !!onRowClick;
 
     return (
         <>
@@ -61,9 +63,25 @@ const KnittingGlance = ({ rows = [], totals = {} }) => {
                 {rows.map((r, i) => {
                     const rowBg = i % 2 === 1 ? "#F2F7F4" : "#ffffff";
                     return (
-                        <tr key={`${r.serial}-${r.factoryName}`} className="aop-table-row">
+                        <tr
+                            key={`${r.serial}-${r.factoryName}`}
+                            className="aop-table-row"
+                            onClick={clickable ? () => onRowClick(r) : undefined}
+                            title={clickable ? rowTitle || "Click to open Pivot Analysis" : undefined}
+                            style={clickable ? { cursor: "pointer" } : undefined}
+                        >
                             <td style={{ ...cellStyle, backgroundColor: rowBg }}>{r.serial}</td>
-                            <td style={{ ...cellStyle, backgroundColor: rowBg, textAlign: "left", fontWeight: 600 }}>{r.factoryName}</td>
+                            <td
+                                style={{
+                                    ...cellStyle,
+                                    backgroundColor: rowBg,
+                                    textAlign: "left",
+                                    fontWeight: 600,
+                                    ...(clickable ? { color: "#1D4ED8", textDecoration: "underline" } : {}),
+                                }}
+                            >
+                                {r.factoryName}
+                            </td>
                             <td style={{ ...cellStyle, backgroundColor: rowBg }}>{fmt(r.yarnDelivery)}</td>
                             <td style={{ ...cellStyle, backgroundColor: rowBg }}>{fmt(r.yarnReturn)}</td>
                             <td style={{ ...cellStyle, backgroundColor: rowBg }}>{fmt(r.greyReceived)}</td>

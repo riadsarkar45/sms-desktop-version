@@ -36,7 +36,7 @@ const shortExcess = (diff) => {
 
 const pctCell = (v) => `${(Number(v) || 0).toFixed(2)}%`;
 
-const DyeingGlance = ({ rows = [], totals = {} }) => {
+const DyeingGlance = ({ rows = [], totals = {}, onRowClick, rowTitle }) => {
     if (!rows.length) {
         return (
             <tbody>
@@ -48,6 +48,8 @@ const DyeingGlance = ({ rows = [], totals = {} }) => {
             </tbody>
         );
     }
+
+    const clickable = !!onRowClick;
 
     return (
         <>
@@ -63,9 +65,25 @@ const DyeingGlance = ({ rows = [], totals = {} }) => {
                 {rows.map((r, i) => {
                     const rowBg = i % 2 === 1 ? "#F2F7F4" : "#ffffff";
                     return (
-                        <tr key={`${r.serial}-${r.factoryName}`} className="aop-table-row">
+                        <tr
+                            key={`${r.serial}-${r.factoryName}`}
+                            className="aop-table-row"
+                            onClick={clickable ? () => onRowClick(r) : undefined}
+                            title={clickable ? rowTitle || "Click to open Pivot Analysis" : undefined}
+                            style={clickable ? { cursor: "pointer" } : undefined}
+                        >
                             <td style={{ ...cellStyle, backgroundColor: rowBg }}>{r.serial}</td>
-                            <td style={{ ...cellStyle, backgroundColor: rowBg, textAlign: "left", fontWeight: 600 }}>{r.factoryName}</td>
+                            <td
+                                style={{
+                                    ...cellStyle,
+                                    backgroundColor: rowBg,
+                                    textAlign: "left",
+                                    fontWeight: 600,
+                                    ...(clickable ? { color: "#1D4ED8", textDecoration: "underline" } : {}),
+                                }}
+                            >
+                                {r.factoryName}
+                            </td>
                             <td style={{ ...cellStyle, backgroundColor: rowBg }}>{fmt(r.greyDelivery)}</td>
                             <td style={{ ...cellStyle, backgroundColor: rowBg }}>{fmt(r.greyReturn)}</td>
                             <td style={{ ...cellStyle, backgroundColor: rowBg }}>{fmt(r.greyReceived)}</td>

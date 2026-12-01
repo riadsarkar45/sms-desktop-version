@@ -340,7 +340,7 @@ const Reconciliation = () => {
         "SEWING INPUT", "INPUT SHORT/EXCESS", "SEWING OUTPUT", "OUTPUT SHORT/EXCESS", "FINISH INPUT",
         "FINISH OUTPUT", "SHORT/EXCESS", "PACKING INPUT", "PACKING OUTPUT", "SHIPPED QTY", "SHIPMENT EXCESS/SHORT",
         "PLANNED LEFTOVER", "PHYSICAL FOUND LEFTOVER", "% PHYSICAL FOUND", "LEFT OVER SHORT/EX", "REMARKS",
-        "A-GRADE (LEFTOVER) PCS", "B-GRADE (LEFTOVER) PCS", "INTACT FABRIC (KG)", "CUT PCS (KG)", "REJECT PART (KG)"
+        "A-GRADE (LEFTOVER) PCS", "B-GRADE (LEFTOVER) PCS", "INTACT FABRIC (KG)",
     ];
 
     const FILTERABLE_COLS = {
@@ -374,8 +374,8 @@ const Reconciliation = () => {
         { key: "aGradeLeftover", type: "input" },
         { key: "bGradeLeftover", type: "input" },
         { key: "intactFabricKg", type: "input", decimal: true },
-        { key: "cutPcsKg", type: "input", decimal: true },
-        { key: "rejectPartKg", type: "input", decimal: true },
+        // { key: "cutPcsKg", type: "input", decimal: true },
+        // { key: "rejectPartKg", type: "input", decimal: true },
     ], []);
 
     const TOTAL_COLS = FIXED_COLUMN_COUNT + TRAILING_FIELDS.length;

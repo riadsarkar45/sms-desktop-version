@@ -20,7 +20,7 @@ const YARN_STORE_METRICS = {
 };
 const OPTIONAL_KEYS = new Set([YARN_STORE_KEY, "finishFabric"]);
 
-/* ✅ NEW: tabs that should send orderType to the pivot API */
+/* tabs that should send orderType to the pivot API */
 const ORDER_TYPE_KEYS = new Set(["knittingOrder", "dyeingOrder", "aopOrder", "yarnDyeingOrder"]);
 
 /* ---------- helpers ---------- */
@@ -571,6 +571,7 @@ const PIVOT_FIELDS = [
 ];
 
 const FIELD_LABEL = Object.fromEntries(PIVOT_FIELDS.map((f) => [f.key, f.label]));
+const FIELD_TYPE = Object.fromEntries(PIVOT_FIELDS.map((f) => [f.key, f.type]));
 const AGG_LABELS = { sum: "Sum", count: "Count", avg: "Average" };
 const MEASURE_AGGS = ["sum", "count", "avg"];
 const AREAS = ["filters", "rows", "columns", "values"];
@@ -813,13 +814,14 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
     const [loading, setLoading] = useState(false);
     const [config, setConfig] = useState({ filters: {}, rows: [], columns: [], values: [] });
     const [dragOver, setDragOver] = useState(null);
+    const [ghost, setGhost] = useState(null); // { label, x, y } floating chip while dragging
     const [error, setError] = useState("");
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [popover, setPopover] = useState(null); // { kind: "types" | "filter", id, anchor }
 
     useEffect(() => {
         if (isOpen) {
-            // ✅ Default: only Buyer Name + Work Order Qty. Everything else is optional.
+            // Default: only Buyer Name + Work Order Qty. Everything else is optional.
             setConfig({
                 filters: {},
                 rows: ["buyerName"],
@@ -829,6 +831,8 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
             setError("");
             setIsFullscreen(false);
             setPopover(null);
+            setGhost(null);
+            setDragOver(null);
         }
     }, [isOpen]);
 
@@ -875,20 +879,9 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
     const optionsFor = (field) =>
         Array.from(new Set(records.map((r) => keyOf(r[field])))).sort(compareKeys);
 
-    /* ---------- drag & drop ---------- */
-    const startDrag = (e, payload) => {
-        e.dataTransfer.setData("text/plain", JSON.stringify(payload));
-        e.dataTransfer.effectAllowed = "move";
-    };
-    const readPayload = (e) => {
-        try { return JSON.parse(e.dataTransfer.getData("text/plain")); } catch { return null; }
-    };
-
-    const handleDrop = (e, area) => {
-        e.preventDefault();
-        setDragOver(null);
-        const payload = readPayload(e);
-        if (!payload) return;
+    /* ---------- drop logic (shared by drag and double-click) ---------- */
+    const applyDrop = useCallback((payload, area) => {
+        if (!payload || !area) return;
 
         setConfig((prev) => {
             const next = {
@@ -920,6 +913,52 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
             }
             return next;
         });
+    }, []);
+
+    /* ---------- pointer based drag (works in Tauri, Chrome and under CSS zoom) ---------- */
+    const areaAt = (x, y) => {
+        const el = document.elementFromPoint(x, y);
+        const zone = el && el.closest ? el.closest("[data-area]") : null;
+        return zone ? zone.getAttribute("data-area") : null;
+    };
+
+    const beginDrag = (e, payload, label) => {
+        if (e.button !== undefined && e.button !== 0) return;
+        // let the select / buttons inside a chip work normally
+        if (e.target.closest && e.target.closest("select, button, input")) return;
+
+        const zoom = getZoom(e.currentTarget);
+        const startX = e.clientX;
+        const startY = e.clientY;
+        let started = false;
+
+        const onMove = (ev) => {
+            if (!started) {
+                if (Math.abs(ev.clientX - startX) + Math.abs(ev.clientY - startY) < 5) return;
+                started = true;
+            }
+            ev.preventDefault();
+            setGhost({ label, x: ev.clientX / zoom, y: ev.clientY / zoom });
+            setDragOver(areaAt(ev.clientX, ev.clientY));
+        };
+
+        const finish = (ev, drop) => {
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", onUp);
+            window.removeEventListener("pointercancel", onCancel);
+            if (started && drop) {
+                const area = areaAt(ev.clientX, ev.clientY);
+                if (area) applyDrop(payload, area);
+            }
+            setGhost(null);
+            setDragOver(null);
+        };
+        const onUp = (ev) => finish(ev, true);
+        const onCancel = (ev) => finish(ev, false);
+
+        window.addEventListener("pointermove", onMove);
+        window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onCancel);
     };
 
     const removeField = (area, keyOrUid) =>
@@ -1010,6 +1049,7 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
     const td = { border: "1px solid #e5e7eb", padding: 8, textAlign: "right", fontVariantNumeric: "tabular-nums" };
     const tdGt = { border: "2px solid #e5e7eb", padding: 10, textAlign: "right", fontWeight: "bold", fontVariantNumeric: "tabular-nums", fontSize: 13, background: "#E8F5E9" };
     const miniBtn = { fontSize: 10, border: "1px solid #93C5FD", background: "#fff", borderRadius: 4, padding: "1px 5px", cursor: "pointer" };
+    const dragChip = { userSelect: "none", WebkitUserSelect: "none", touchAction: "none", cursor: "grab" };
 
     const popOptions = popover
         ? popover.kind === "types" ? typeOptions : optionsFor(popover.id)
@@ -1045,6 +1085,9 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
                     <span style={{ fontSize: 12, color: "#666" }}>
                         {error ? <span style={{ color: "#ef4444", fontWeight: "bold" }}>{error}</span> : `${records.length} records loaded`}
                     </span>
+                    <span style={{ fontSize: 11, color: "#9CA3AF", marginLeft: "auto" }}>
+                        Drag a field into Filters / Rows / Columns / Values, or double-click it
+                    </span>
                 </div>
 
                 <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
@@ -1062,9 +1105,10 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
                                 {fields.map((f) => (
                                     <div
                                         key={f.key}
-                                        draggable
-                                        onDragStart={(e) => startDrag(e, { key: f.key, source: "list" })}
-                                        style={{ padding: "6px 8px", background: "#f3f4f6", borderRadius: 4, marginBottom: 4, fontSize: 12, cursor: "grab", display: "flex", justifyContent: "space-between" }}
+                                        onPointerDown={(e) => beginDrag(e, { key: f.key, source: "list" }, f.label)}
+                                        onDoubleClick={() => applyDrop({ key: f.key, source: "list" }, f.type === "measure" ? "values" : "rows")}
+                                        title="Drag to an area below, or double-click to add"
+                                        style={{ ...dragChip, padding: "6px 8px", background: "#f3f4f6", borderRadius: 4, marginBottom: 4, fontSize: 12, display: "flex", justifyContent: "space-between" }}
                                     >
                                         <span>{f.label}</span>
                                         {f.type === "measure" && <span style={{ color: "#16A34A", fontWeight: "bold" }}>Σ</span>}
@@ -1080,10 +1124,8 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
                                 return (
                                     <div
                                         key={area}
-                                        onDragOver={(e) => { e.preventDefault(); setDragOver(area); }}
-                                        onDragLeave={() => setDragOver(null)}
-                                        onDrop={(e) => handleDrop(e, area)}
-                                        style={{ minHeight: 60, border: "1px dashed #ccc", borderRadius: 6, padding: 8, marginBottom: 8, background: dragOver === area ? "#ecfdf5" : "#fff" }}
+                                        data-area={area}
+                                        style={{ minHeight: 60, border: `1px dashed ${dragOver === area ? "#16A34A" : "#ccc"}`, borderRadius: 6, padding: 8, marginBottom: 8, background: dragOver === area ? "#ecfdf5" : "#fff" }}
                                     >
                                         <div style={{ fontSize: 10, fontWeight: "bold", color: "#999", marginBottom: 6, textTransform: "uppercase" }}>{area}</div>
                                         {items.map((item) => {
@@ -1096,9 +1138,8 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
                                             return (
                                                 <div
                                                     key={uid || key}
-                                                    draggable
-                                                    onDragStart={(e) => startDrag(e, { key, uid, source: area })}
-                                                    style={{ background: "#e0f2fe", padding: "4px 6px", borderRadius: 4, marginBottom: 4, fontSize: 11, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}
+                                                    onPointerDown={(e) => beginDrag(e, { key, uid, source: area }, label)}
+                                                    style={{ ...dragChip, background: "#e0f2fe", padding: "4px 6px", borderRadius: 4, marginBottom: 4, fontSize: 11, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}
                                                 >
                                                     <span style={{ fontWeight: 600 }}>{label}</span>
                                                     <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
@@ -1242,6 +1283,29 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
                     </div>
                 </div>
             </div>
+
+            {/* floating chip that follows the pointer while dragging */}
+            {ghost && (
+                <div
+                    style={{
+                        position: "fixed",
+                        left: ghost.x + 10,
+                        top: ghost.y + 10,
+                        zIndex: 4000,
+                        pointerEvents: "none",
+                        background: "#16A34A",
+                        color: "#fff",
+                        padding: "4px 10px",
+                        borderRadius: 6,
+                        fontSize: 12,
+                        fontWeight: 600,
+                        boxShadow: "0 4px 12px rgba(0,0,0,0.25)",
+                        whiteSpace: "nowrap",
+                    }}
+                >
+                    {ghost.label}
+                </div>
+            )}
 
             {popover && (
                 <CheckPopover
@@ -1530,7 +1594,7 @@ const PartyStockGlance = () => {
     const [openFilter, setOpenFilter] = useState(null);
     const [exporting, setExporting] = useState(false);
     const [detailFactory, setDetailFactory] = useState(null);
-    const [detailOrderType, setDetailOrderType] = useState(""); // ✅ NEW
+    const [detailOrderType, setDetailOrderType] = useState("");
 
     const [isPivotOpen, setIsPivotOpen] = useState(false);
 
@@ -1669,7 +1733,7 @@ const PartyStockGlance = () => {
         setSort(null);
         setOpenFilter(null);
         setDetailFactory(null);
-        setDetailOrderType(""); // ✅ NEW
+        setDetailOrderType("");
     }, [activeKey]);
 
     useEffect(() => {
@@ -1895,7 +1959,7 @@ const PartyStockGlance = () => {
         : isClickableFactoryTab
             ? (r) => {
                 setDetailFactory(r.factoryName);
-                // ✅ only the 4 process tabs send an orderType; Finish Fabric / Yarn Store stay unfiltered
+                // only the 4 process tabs send an orderType; Finish Fabric / Yarn Store stay unfiltered
                 setDetailOrderType(ORDER_TYPE_KEYS.has(cfg.key) ? cfg.key : "");
                 setIsPivotOpen(true);
               }

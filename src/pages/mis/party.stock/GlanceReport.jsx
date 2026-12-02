@@ -87,8 +87,6 @@ const anchorOf = (el) => {
     return { left: r.left, bottom: r.bottom, zoom: getZoom(el) };
 };
 
-const searchTerms = (s) => String(s || "").toLowerCase().split(/\s+/).filter(Boolean);
-
 const factoryMetrics = (list, metrics) => {
     const merged = new Map();
     (Array.isArray(list) ? list : []).forEach((f) => {
@@ -543,20 +541,23 @@ const SUMMARY_TAB = {
 };
 
 /* ===================================================================
-   FACTORY PIVOT MODAL WITH FULLSCREEN & GRAND TOTAL
+   FACTORY PIVOT MODAL  (click based, memory optimized)
    =================================================================== */
 
 const PIVOT_FIELDS = [
     { key: "buyerName", label: "Buyer Name", group: "General", type: "dimension" },
     { key: "jobNo", label: "Job No", group: "General", type: "dimension" },
     { key: "styleNo", label: "Style No", group: "General", type: "dimension" },
+    { key: "poNo", label: "PO No", group: "General", type: "dimension" },
     { key: "workOrderNo", label: "Work Order No", group: "General", type: "dimension" },
     { key: "orderType", label: "Order Type", group: "General", type: "dimension" },
+    { key: "factoryName", label: "Work Order Factory", group: "General", type: "dimension" },
 
     { key: "color", label: "Color", group: "Product", type: "dimension" },
     { key: "composition", label: "Composition", group: "Product", type: "dimension" },
     { key: "lotNo", label: "Lot No", group: "Product", type: "dimension" },
     { key: "yarnCount", label: "Yarn Count", group: "Product", type: "dimension" },
+    { key: "machineDia", label: "Machine Dia", group: "Product", type: "dimension" },
 
     { key: "deliveryType", label: "Delivery Type", group: "Delivery", type: "dimension" },
     { key: "toFactory", label: "To Factory", group: "Delivery", type: "dimension" },
@@ -564,22 +565,107 @@ const PIVOT_FIELDS = [
     { key: "deliveryDate", label: "Delivery Date", group: "Delivery", type: "dimension" },
     { key: "deliveryMonth", label: "Delivery Month", group: "Delivery", type: "dimension" },
     { key: "challanNo", label: "Challan No", group: "Delivery", type: "dimension" },
+    { key: "batchNo", label: "Batch No", group: "Delivery", type: "dimension" },
 
     { key: "deliveryQty", label: "Delivery Qty", group: "Quantities", type: "measure" },
     { key: "workOrderQty", label: "Work Order Qty", group: "Quantities", type: "measure" },
     { key: "orderQty", label: "Order Qty", group: "Quantities", type: "measure" },
+    { key: "stockQty", label: "Party Stock Qty", group: "Quantities", type: "measure" },
+    { key: "dyeingFinishQty", label: "Dyeing Finish Received", group: "Quantities", type: "measure" },
+    { key: "aopFinishQty", label: "AOP Finish Received", group: "Quantities", type: "measure" },
+
+    { key: "finishRequiredQty", label: "Finish Required Qty", group: "Requirements", type: "measure" },
+    { key: "additionalQty", label: "Additional Qty", group: "Requirements", type: "measure" },
+    { key: "processLoss", label: "Process Loss %", group: "Requirements", type: "measure" },
+    { key: "yarnRequiredQty", label: "Yarn Required Qty", group: "Requirements", type: "measure" },
 ];
 
 const FIELD_LABEL = Object.fromEntries(PIVOT_FIELDS.map((f) => [f.key, f.label]));
 const FIELD_TYPE = Object.fromEntries(PIVOT_FIELDS.map((f) => [f.key, f.type]));
 const AGG_LABELS = { sum: "Sum", count: "Count", avg: "Average" };
 const MEASURE_AGGS = ["sum", "count", "avg"];
-const AREAS = ["filters", "rows", "columns", "values"];
+const AREA_LIST = ["rows", "columns", "values"];
+const AREA_TITLES = { rows: "Rows", columns: "Columns", values: "Values" };
+
+/* quantities that live on the work order composition (counted once per composition per bucket) */
+const COMP_LEVEL_FIELDS = new Set(["workOrderQty", "orderQty"]);
+
+/* requirement quantities live on the STYLE REQUIREMENT ROW, which is shared by many
+   work order compositions, so they are counted once per ROW per bucket */
+const ROW_LEVEL_FIELDS = new Set(["finishRequiredQty", "additionalQty", "processLoss", "yarnRequiredQty"]);
+
+/* ---- PARTY STOCK RULES (same as the main table) ----
+   stock = delivery/sent  -  return  -  received.  Finish received is shown but never counted in stock. */
+const mkSign = (plus, minus) => {
+    const m = {};
+    plus.forEach((t) => (m[norm(t)] = 1));
+    minus.forEach((t) => (m[norm(t)] = -1));
+    return m;
+};
+const STOCK_SIGN = {
+    knittingOrder: mkSign(["Yarn Delivery"], ["Yarn Return", "Grey Fabric Received"]),
+    dyeingOrder: mkSign(["Grey Delivery"], ["Grey Return", "Grey Received"]),
+    aopOrder: mkSign(["Sent For Aop"], ["Return From Aop", "Received From Aop"]),
+    yarnDyeingOrder: mkSign(["Yarn Delivery For Yarn Dye"], ["Yarn Return From Yarn Dye", "Yarn Received From Yarn Dye"]),
+};
+
+/* default columns of the stock view: [exact delivery type, column title] */
+const STOCK_VIEW = {
+    knittingOrder: [
+        ["Yarn Delivery", "Yarn Delivery"],
+        ["Yarn Return", "Yarn Return"],
+        ["Grey Fabric Received", "Grey Received"],
+    ],
+    dyeingOrder: [
+        ["Grey Delivery", "Grey Delivery"],
+        ["Grey Return", "Grey Return"],
+        ["Grey Received", "Grey Received"],
+        ["Finish Received", "Finish Received"],
+    ],
+    aopOrder: [
+        ["Sent For Aop", "Sent For AOP"],
+        ["Return From Aop", "Return From AOP"],
+        ["Received From Aop", "Received From AOP"],
+        ["AOP Finish Fabric Rcvd", "Finish Received From AOP"],
+    ],
+    yarnDyeingOrder: [
+        ["Yarn Delivery For Yarn Dye", "Yarn Delivery For Yarn Dye"],
+        ["Yarn Return From Yarn Dye", "Yarn Return From Yarn Dye"],
+        ["Yarn Received From Yarn Dye", "Yarn Received From Yarn Dye"],
+        ["Finish Received", "Finish Received"],
+    ],
+};
+
+const normText = (s) => String(s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+
+/* render limits - the DOM is what eats RAM, the Excel export still has everything */
+const ROW_STEP = 300;
+const MAX_RENDER_COLS = 100;
+const MAX_POPUP_ITEMS = 300;
+const SEP = "\u0001";
 
 let uidCounter = 0;
 const newUid = () => `v${Date.now().toString(36)}${uidCounter++}`;
 
 const keyOf = (v) => (v === null || v === undefined || v === "" ? "(blank)" : String(v));
+
+/* "aopOrder" -> "Aop Order", "yarnDyeingOrder" -> "Yarn Dyeing Order", "sent_for_aop" -> "Sent For Aop".
+   Text that already has spaces (e.g. "Grey Delivery") is left exactly as it is. */
+const prettyLabel = (v) => {
+    if (v === null || v === undefined) return v;
+    const s = String(v).trim();
+    if (!s || /\s/.test(s)) return s;
+    if (!/[a-z][A-Z]|[_-]/.test(s)) {
+        return s === s.toLowerCase() ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+    }
+    return s
+        .replace(/[_-]+/g, " ")
+        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+        .split(" ")
+        .filter(Boolean)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(" ");
+};
 
 const compareKeys = (a, b) => {
     if (a === b) return 0;
@@ -594,32 +680,33 @@ const samePrefix = (a, b, level) => {
 };
 
 const valueLabel = (v) => {
+    if (v.title) return v.title;
     const t = v.types || [];
     const suffix = t.length ? ` (${t.length === 1 ? t[0] : `${t.length} types`})` : "";
     return `${AGG_LABELS[v.agg]} of ${FIELD_LABEL[v.field] || v.field}${suffix}`;
 };
 
-const getDedupeKey = (rec, spec) => {
-    if (!spec.field) return null;
-    const level = spec.field === "workOrderQty" || spec.field === "orderQty" ? "comp" : "del";
-    const id = rec._ids?.[level];
-    if (id === null || id === undefined) return null;
-    return `${spec.field}:${level}:${id}`;
-};
-
-const newAcc = () => ({ sum: 0, count: 0, seen: new Set() });
+/* accumulator: the dedupe Set is only created when really needed (shared quantities) */
+const newAcc = () => ({ sum: 0, count: 0, seen: null });
 
 const addToAcc = (acc, rec, spec) => {
     // per-value delivery type filter
-    if (spec.types?.length && !spec.types.includes(rec.deliveryType)) return;
+    if (spec.types.length && !spec.types.includes(rec.deliveryType)) return;
 
     const raw = rec[spec.field];
     if (raw === null || raw === undefined || raw === "") return;
 
-    const dk = getDedupeKey(rec, spec);
-    if (dk !== null) {
-        if (acc.seen.has(dk)) return;
-        acc.seen.add(dk);
+    // Each delivery is its own record, so only shared quantities need de-duplication:
+    //  - Work Order Qty / Order Qty                                   -> once per composition (_c)
+    //  - Finish Required / Additional / Process Loss / Yarn Required  -> once per style requirement row (_r)
+    let dedupeId;
+    if (ROW_LEVEL_FIELDS.has(spec.field)) dedupeId = rec._r;
+    else if (COMP_LEVEL_FIELDS.has(spec.field)) dedupeId = rec._c;
+
+    if (dedupeId !== null && dedupeId !== undefined) {
+        if (!acc.seen) acc.seen = new Set();
+        if (acc.seen.has(dedupeId)) return;
+        acc.seen.add(dedupeId);
     }
 
     if (spec.agg === "count") {
@@ -640,40 +727,43 @@ const finalize = (acc, agg) => {
     return null;
 };
 
-const fmtAgg = (v, agg) => {
+const fmtAgg = (v, agg, field) => {
     if (v === null || v === undefined) return "";
-    return agg === "count" ? String(v) : fmt(v);
+    if (agg === "count") return String(v);
+    return field === "processLoss" ? `${fmt(v)}%` : fmt(v);
 };
 
+/* NOTE: value filters are applied BEFORE this function (records are already filtered) */
 const buildPivot = ({ records, config }) => {
     const rowFields = config.rows;
     const values = config.values;
     const colFields = values.length ? config.columns : [];
-
-    // report filters
-    const activeFilters = Object.entries(config.filters || {}).filter(([, arr]) => Array.isArray(arr));
-    const recs = activeFilters.length
-        ? records.filter((r) => activeFilters.every(([f, arr]) => arr.includes(keyOf(r[f]))))
-        : records;
 
     const rowMap = new Map();
     const colMap = new Map();
     const colTotals = new Map();
     const grand = values.map(newAcc);
 
-    recs.forEach((rec) => {
+    for (let n = 0; n < records.length; n++) {
+        const rec = records[n];
+
         const rowTuple = rowFields.map((f) => keyOf(rec[f]));
-        const rk = JSON.stringify(rowTuple);
+        const rk = rowTuple.join(SEP);
         let entry = rowMap.get(rk);
         if (!entry) {
             entry = { key: rk, tuple: rowTuple, cells: new Map(), total: values.map(newAcc) };
             rowMap.set(rk, entry);
         }
-        if (!values.length) return;
+        if (!values.length) continue;
 
-        const colTuple = colFields.map((f) => keyOf(rec[f]));
-        const ck = JSON.stringify(colTuple);
-        if (!colMap.has(ck)) colMap.set(ck, colTuple);
+        let ck = "";
+        if (colFields.length) {
+            const colTuple = colFields.map((f) => keyOf(rec[f]));
+            ck = colTuple.join(SEP);
+            if (!colMap.has(ck)) colMap.set(ck, colTuple);
+        } else if (!colMap.has(ck)) {
+            colMap.set(ck, []);
+        }
 
         let cell = entry.cells.get(ck);
         if (!cell) {
@@ -686,13 +776,20 @@ const buildPivot = ({ records, config }) => {
             colTotals.set(ck, ct);
         }
 
-        values.forEach((v, i) => {
+        for (let i = 0; i < values.length; i++) {
+            const v = values[i];
             addToAcc(cell[i], rec, v);
             addToAcc(entry.total[i], rec, v);
             addToAcc(ct[i], rec, v);
             addToAcc(grand[i], rec, v);
-        });
-    });
+        }
+    }
+
+    // no column fields -> the single "" column is only a helper, row totals already hold everything
+    if (!colFields.length) {
+        rowMap.forEach((e) => e.cells.clear());
+        colTotals.clear();
+    }
 
     const rowList = [...rowMap.values()].sort((a, b) => {
         for (let i = 0; i < rowFields.length; i++) {
@@ -711,7 +808,7 @@ const buildPivot = ({ records, config }) => {
               return 0;
           })
         : [];
-    const colKeys = colList.map((t) => JSON.stringify(t));
+    const colKeys = colList.map((t) => t.join(SEP));
 
     const n = rowList.length;
     const rowSpans = rowList.map(() => Array(rowFields.length).fill(1));
@@ -749,15 +846,24 @@ const FullscreenIcon = ({ isFullscreen }) => (
     </svg>
 );
 
-/* Excel-style checkbox popover. Empty selection from parent = "all" */
+const FunnelIcon = () => (
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M3 4h18l-7 8v6l-4 2v-8z" />
+    </svg>
+);
+
+/* Excel-style checkbox popover. selected = [] / null means "all" */
 const CheckPopover = ({ anchor, options, selected, onApply, onClose }) => {
     const [search, setSearch] = useState("");
     const [draft, setDraft] = useState(() => new Set(selected && selected.length ? selected : options));
 
     const visible = useMemo(() => {
         const q = search.trim().toLowerCase();
-        return options.filter((o) => o.toLowerCase().includes(q));
+        return q ? options.filter((o) => o.toLowerCase().includes(q)) : options;
     }, [options, search]);
+
+    // only the first items are put in the DOM (long lists like Challan No would freeze the browser)
+    const shown = visible.length > MAX_POPUP_ITEMS ? visible.slice(0, MAX_POPUP_ITEMS) : visible;
 
     const allVisible = visible.length > 0 && visible.every((o) => draft.has(o));
     const toggleAll = () =>
@@ -773,6 +879,7 @@ const CheckPopover = ({ anchor, options, selected, onApply, onClose }) => {
             return n;
         });
 
+    // everything selected -> null (= no filter = all data visible)
     const apply = () => {
         if (!draft.size) return;
         onApply(draft.size === options.length ? null : options.filter((o) => draft.has(o)));
@@ -790,17 +897,25 @@ const CheckPopover = ({ anchor, options, selected, onApply, onClose }) => {
                 <div className="ps-list">
                     <label className="ps-item" style={{ fontWeight: 700 }}>
                         <input type="checkbox" checked={allVisible} onChange={toggleAll} />
-                        <span>(Select All)</span>
+                        <span>(Select All){search.trim() ? " - search result" : ""}</span>
                     </label>
-                    {visible.map((o) => (
-                        <label key={o} className="ps-item">
+                    {shown.map((o) => (
+                        <label key={o} className="ps-item" title={o}>
                             <input type="checkbox" checked={draft.has(o)} onChange={() => toggle(o)} />
                             <span>{o}</span>
                         </label>
                     ))}
+                    {visible.length > shown.length && (
+                        <div style={{ padding: "6px 10px", color: "#6B7280", fontSize: 11 }}>
+                            Showing first {shown.length} of {visible.length}. Type in the search box to find the rest.
+                        </div>
+                    )}
                     {!visible.length && <div style={{ padding: 10, color: "#9CA3AF", fontSize: 12 }}>No matches</div>}
                 </div>
-                <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 8 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8 }}>
+                    <span style={{ fontSize: 11, color: "#6B7280", marginRight: "auto" }}>
+                        {draft.size} of {options.length} selected
+                    </span>
                     <button type="button" className="ps-btn ps-btn-ok" onClick={apply} disabled={!draft.size}>OK</button>
                     <button type="button" className="ps-btn ps-btn-cancel" onClick={onClose}>Cancel</button>
                 </div>
@@ -809,186 +924,363 @@ const CheckPopover = ({ anchor, options, selected, onApply, onClose }) => {
     );
 };
 
-const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, dateTo, monthsKey, axiosSecure }) => {
+/* Small action menu that opens when a field name is clicked */
+const FieldMenu = ({ anchor, fieldKey, inRows, inColumns, valueCount, inUse, onToggleArea, onAddValue, onFilter, onRemove, onClose }) => {
+    const isMeasure = FIELD_TYPE[fieldKey] === "measure";
+    const z = anchor.zoom || 1;
+    const left = Math.max(8, Math.min(anchor.left / z, window.innerWidth / z - 230));
+    const top = Math.min(anchor.bottom / z + 4, Math.max(8, window.innerHeight / z - 260));
+
+    const Item = ({ on, onClick, children }) => (
+        <button type="button" className={`ps-menu-btn${on ? " ps-on" : ""}`} onClick={() => { onClick(); onClose(); }}>
+            {children}
+        </button>
+    );
+
+    return (
+        <>
+            <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 3000, background: "transparent" }} />
+            <div className="ps-popup" style={{ position: "fixed", left, top, zIndex: 3001, width: 220 }} onClick={(e) => e.stopPropagation()}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: "#6B7280", textTransform: "uppercase", padding: "2px 8px 6px" }}>
+                    {FIELD_LABEL[fieldKey]}
+                </div>
+                {isMeasure ? (
+                    <Item onClick={onAddValue}>{valueCount ? "Add another to Values" : "Add to Values"}</Item>
+                ) : (
+                    <>
+                        <Item on={inRows} onClick={() => onToggleArea("rows")}>{inRows ? "✓ In Rows (click to remove)" : "Add to Rows"}</Item>
+                        <Item on={inColumns} onClick={() => onToggleArea("columns")}>{inColumns ? "✓ In Columns (click to remove)" : "Add to Columns"}</Item>
+                        <Item onClick={onAddValue}>Add to Values (Count)</Item>
+                        <div style={{ height: 1, background: "#E5E7EB", margin: "6px 0" }} />
+                        <Item onClick={onFilter}>Filter values...</Item>
+                    </>
+                )}
+                {inUse && (
+                    <>
+                        <div style={{ height: 1, background: "#E5E7EB", margin: "6px 0" }} />
+                        <Item onClick={onRemove}>Remove from pivot</Item>
+                    </>
+                )}
+            </div>
+        </>
+    );
+};
+
+/* Edits the API records IN PLACE (no second copy in memory), drops what is not needed
+   and turns raw values into readable labels (aopOrder -> Aop Order). */
+const normalizeRecords = (arr, finishFactory) => {
+    // finishFactory is set only for the Finish Fabric tab (garments factory name)
+    const finishNorm = finishFactory ? normText(finishFactory) : null;
+    for (let i = 0; i < arr.length; i++) {
+        const r = arr[i];
+        r._c = r._ids?.comp ?? null; // composition id, used for de-duplication of work order / order qty
+        r._r = r._ids?.row ?? null; // style requirement row id, used for de-duplication of requirement qty
+        delete r._ids;
+        if (r.deliveryDate) r.deliveryDate = String(r.deliveryDate).slice(0, 10);
+        const qty = Number(r.deliveryQty) || 0;
+
+        // Yarn Required Qty = (Finish Required + Additional) x (1 + Process Loss %)
+        // Additional is 0 for jobs that have none, e.g. 14,408.00 x 1.09 = 15,704.72.
+        // No style row -> null, so the pivot ignores this record.
+        if (r.finishRequiredQty === null || r.finishRequiredQty === undefined) {
+            r.yarnRequiredQty = null;
+        } else {
+            const fin = Number(r.finishRequiredQty) || 0;
+            const add = Number(r.additionalQty) || 0;
+            const loss = Number(r.processLoss) || 0; // percent, 9 = 9%
+            r.yarnRequiredQty = round2((fin + add) * (1 + loss / 100));
+        }
+
+        if (finishNorm) {
+            // Finish Fabric stock = Dyeing "Finish Received" + AOP "AOP Finish Fabric Rcvd" delivered TO this factory
+            const toMatch = normText(r.toFactory) === finishNorm;
+            const dt = norm(r.deliveryType);
+            const isDye = toMatch && r.orderType === "dyeingOrder" && dt === "finishreceived";
+            const isAop = toMatch && r.orderType === "aopOrder" && dt === "aopfinishfabricrcvd";
+            r.dyeingFinishQty = isDye ? qty : null;
+            r.aopFinishQty = isAop ? qty : null;
+            r.stockQty = isDye || isAop ? qty : null;
+        } else {
+            const signMap = STOCK_SIGN[r.orderType];
+            const sign = signMap ? signMap[norm(r.deliveryType)] : undefined;
+            r.stockQty = sign === undefined ? null : sign * qty;
+        }
+        r.orderType = prettyLabel(r.orderType);
+        r.deliveryType = prettyLabel(r.deliveryType);
+    }
+    return arr;
+};
+
+const DEFAULT_CONFIG = (orderTypeKey, finishMode) => {
+    const view = STOCK_VIEW[orderTypeKey];
+    if (finishMode) {
+        // Finish Fabric tab: same columns as the factory list
+        return {
+            rows: ["buyerName"],
+            columns: [],
+            values: [
+                { uid: newUid(), field: "dyeingFinishQty", agg: "sum", types: [], title: "Dyeing Finish Received" },
+                { uid: newUid(), field: "aopFinishQty", agg: "sum", types: [], title: "AOP Finish Received" },
+                { uid: newUid(), field: "stockQty", agg: "sum", types: [], title: "Total Finish Fabric Rcvd" },
+            ],
+        };
+    }
+    if (!view) {
+        // Yarn Store tab: plain Buyer Name + Work Order Qty
+        return {
+            rows: ["buyerName"],
+            columns: [],
+            values: [{ uid: newUid(), field: "workOrderQty", agg: "sum", types: [] }],
+        };
+    }
+    // Knitting / Dyeing / AOP / Yarn Dyeing: same columns as the factory table, per buyer
+    return {
+        rows: ["buyerName"],
+        columns: [],
+        values: [
+            ...view.map(([type, title]) => ({ uid: newUid(), field: "deliveryQty", agg: "sum", types: [type], title })),
+            { uid: newUid(), field: "stockQty", agg: "sum", types: [], title: "Party Stock" },
+        ],
+    };
+};
+
+/* Quick preset: required quantities per buyer (+ stock when the tab has one) */
+const REQUIREMENT_CONFIG = (orderTypeKey, finishMode) => {
+    const values = [
+        { uid: newUid(), field: "finishRequiredQty", agg: "sum", types: [], title: "Finish Required Qty" },
+        { uid: newUid(), field: "additionalQty", agg: "sum", types: [], title: "Additional Qty" },
+        { uid: newUid(), field: "processLoss", agg: "avg", types: [], title: "Process Loss %" },
+        { uid: newUid(), field: "yarnRequiredQty", agg: "sum", types: [], title: "Yarn Required Qty" },
+    ];
+    if (STOCK_VIEW[orderTypeKey] || finishMode) {
+        values.push({
+            uid: newUid(), field: "stockQty", agg: "sum", types: [],
+            title: finishMode ? "Total Finish Fabric Rcvd" : "Party Stock",
+        });
+    }
+    return { rows: ["buyerName"], columns: [], values };
+};
+
+const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, tabKey, dateFrom, dateTo, monthsKey, axiosSecure }) => {
+    // no process order type = Finish Fabric tab (Yarn Store has no stock view)
+    const finishMode = !orderType && tabKey !== "yarnStore";
     const [records, setRecords] = useState([]);
     const [loading, setLoading] = useState(false);
-    const [config, setConfig] = useState({ filters: {}, rows: [], columns: [], values: [] });
-    const [dragOver, setDragOver] = useState(null);
-    const [ghost, setGhost] = useState(null); // { label, x, y } floating chip while dragging
+    const [config, setConfig] = useState({ rows: [], columns: [], values: [] });
+    const [valueFilters, setValueFilters] = useState({}); // { field: string[] }  (missing = all)
+    const [fieldSearch, setFieldSearch] = useState("");
     const [error, setError] = useState("");
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [popover, setPopover] = useState(null); // { kind: "types" | "filter", id, anchor }
+    const [fieldMenu, setFieldMenu] = useState(null); // { key, anchor }
+    const [rowLimit, setRowLimit] = useState(ROW_STEP);
 
     useEffect(() => {
         if (isOpen) {
-            // Default: only Buyer Name + Work Order Qty. Everything else is optional.
-            setConfig({
-                filters: {},
-                rows: ["buyerName"],
-                columns: [],
-                values: [{ uid: newUid(), field: "workOrderQty", agg: "sum", types: [] }],
-            });
+            // Default: stock view of this factory (same numbers as the table). Everything else is optional.
+            setConfig(DEFAULT_CONFIG(orderType, finishMode));
+            setValueFilters({});
+            setFieldSearch("");
             setError("");
             setIsFullscreen(false);
             setPopover(null);
-            setGhost(null);
-            setDragOver(null);
+            setFieldMenu(null);
+            setRowLimit(ROW_STEP);
+        } else {
+            // release the data when the modal is closed
+            setRecords([]);
         }
-    }, [isOpen]);
+    }, [isOpen, orderType, finishMode]);
 
     useEffect(() => {
-        if (isOpen && factory && axiosSecure) {
-            setLoading(true);
-            setError("");
-            const params = new URLSearchParams();
-            params.set("factory", factory);
-            if (orderType) params.set("orderType", orderType);
-            if (dateFrom) params.set("fromDate", dateFrom);
-            if (dateTo) params.set("toDate", dateTo);
-            if (monthsKey) params.set("months", monthsKey);
+        if (!(isOpen && factory && axiosSecure)) return undefined;
+        let cancelled = false;
 
-            axiosSecure
-                .get(`/api/mis-party-stock/factory-pivot-data?${params.toString()}`)
-                .then((res) => {
-                    const body = res?.data;
-                    if (body?.success) setRecords(Array.isArray(body.data) ? body.data : []);
-                    else if (Array.isArray(body)) setRecords(body);
-                    else {
-                        setError(body?.message || "Failed to load pivot data");
-                        setRecords([]);
-                    }
-                })
-                .catch((err) => {
-                    console.error("Pivot Fetch Error:", err);
-                    setError(err?.response?.data?.message || err?.message || "Network error");
+        setLoading(true);
+        setError("");
+        const params = new URLSearchParams();
+        params.set("factory", factory);
+        if (orderType) params.set("orderType", orderType);
+        if (dateFrom) params.set("fromDate", dateFrom);
+        if (dateTo) params.set("toDate", dateTo);
+        if (monthsKey) params.set("months", monthsKey);
+
+        axiosSecure
+            .get(`/api/mis-party-stock/factory-pivot-data?${params.toString()}`)
+            .then((res) => {
+                if (cancelled) return;
+                const body = res?.data;
+                if (body?.success) setRecords(Array.isArray(body.data) ? normalizeRecords(body.data, finishMode ? factory : null) : []);
+                else if (Array.isArray(body)) setRecords(normalizeRecords(body, finishMode ? factory : null));
+                else {
+                    setError(body?.message || "Failed to load pivot data");
                     setRecords([]);
-                })
-                .finally(() => setLoading(false));
-        }
-    }, [isOpen, factory, orderType, dateFrom, dateTo, monthsKey, axiosSecure]);
+                }
+            })
+            .catch((err) => {
+                if (cancelled) return;
+                console.error("Pivot Fetch Error:", err);
+                setError(err?.response?.data?.message || err?.message || "Network error");
+                setRecords([]);
+            })
+            .finally(() => {
+                if (!cancelled) setLoading(false);
+            });
 
-    const pivot = useMemo(() => buildPivot({ records, config }), [records, config]);
-    const showCells = pivot.colFields.length > 0 && pivot.values.length > 0;
-    const labelCols = Math.max(1, pivot.rowFields.length);
+        return () => {
+            cancelled = true;
+        };
+    }, [isOpen, factory, orderType, finishMode, dateFrom, dateTo, monthsKey, axiosSecure]);
 
-    const typeOptions = useMemo(
-        () => Array.from(new Set(records.map((r) => keyOf(r.deliveryType)))).sort(compareKeys),
-        [records]
+    /* ---------- value filters (apply to the whole pivot) ---------- */
+    const activeFilters = useMemo(
+        () => Object.entries(valueFilters).filter(([, arr]) => Array.isArray(arr) && arr.length),
+        [valueFilters]
     );
 
-    const optionsFor = (field) =>
-        Array.from(new Set(records.map((r) => keyOf(r[field])))).sort(compareKeys);
+    const filteredRecords = useMemo(() => {
+        if (!activeFilters.length) return records;
+        const sets = activeFilters.map(([f, arr]) => [f, new Set(arr)]);
+        return records.filter((r) => sets.every(([f, s]) => s.has(keyOf(r[f]))));
+    }, [records, activeFilters]);
 
-    /* ---------- drop logic (shared by drag and double-click) ---------- */
-    const applyDrop = useCallback((payload, area) => {
-        if (!payload || !area) return;
+    const pivot = useMemo(
+        () => (isOpen ? buildPivot({ records: filteredRecords, config }) : null),
+        [isOpen, filteredRecords, config]
+    );
 
-        setConfig((prev) => {
-            const next = {
-                ...prev,
-                filters: { ...prev.filters },
-                rows: [...prev.rows],
-                columns: [...prev.columns],
-                values: [...prev.values],
-            };
+    /* options for the dropdown that is currently open (computed only while it is open).
+       Cascading: a field only lists values that still exist after every OTHER active filter. */
+    const popOptions = useMemo(() => {
+        if (!popover) return [];
+        if (popover.kind === "types") {
+            return Array.from(new Set(records.map((r) => keyOf(r.deliveryType)))).sort(compareKeys);
+        }
+        const others = activeFilters
+            .filter(([f]) => f !== popover.id)
+            .map(([f, arr]) => [f, new Set(arr)]);
+        const out = new Set();
+        for (let i = 0; i < records.length; i++) {
+            const r = records[i];
+            if (others.every(([f, s]) => s.has(keyOf(r[f])))) out.add(keyOf(r[popover.id]));
+        }
+        return Array.from(out).sort(compareKeys);
+    }, [popover, records, activeFilters]);
 
-            // moving from another area -> remove from source
-            const src = payload.source;
-            if (src && src !== "list" && src !== area) {
-                if (src === "values") next.values = next.values.filter((v) => v.uid !== payload.uid);
-                else if (src === "filters") delete next.filters[payload.key];
-                else next[src] = next[src].filter((k) => k !== payload.key);
-            }
-
-            if (area === "values") {
-                if (!payload.uid || !next.values.find((v) => v.uid === payload.uid)) {
-                    next.values.push({ uid: newUid(), field: payload.key, agg: "sum", types: [] });
-                }
-            } else if (area === "filters") {
-                if (!(payload.key in next.filters)) next.filters[payload.key] = null; // null = all
-            } else {
-                const other = area === "rows" ? "columns" : "rows";
-                next[other] = next[other].filter((k) => k !== payload.key);
-                if (!next[area].includes(payload.key)) next[area].push(payload.key);
-            }
-            return next;
+    const setFilter = (field, arr) => {
+        setRowLimit(ROW_STEP);
+        setValueFilters((prev) => {
+            const n = { ...prev };
+            if (arr && arr.length) n[field] = arr;
+            else delete n[field]; // all selected = no filter = all data visible
+            return n;
         });
-    }, []);
-
-    /* ---------- pointer based drag (works in Tauri, Chrome and under CSS zoom) ---------- */
-    const areaAt = (x, y) => {
-        const el = document.elementFromPoint(x, y);
-        const zone = el && el.closest ? el.closest("[data-area]") : null;
-        return zone ? zone.getAttribute("data-area") : null;
     };
 
-    const beginDrag = (e, payload, label) => {
-        if (e.button !== undefined && e.button !== 0) return;
-        // let the select / buttons inside a chip work normally
-        if (e.target.closest && e.target.closest("select, button, input")) return;
+    const clearAllFilters = () => {
+        setRowLimit(ROW_STEP);
+        setValueFilters({});
+    };
 
-        const zoom = getZoom(e.currentTarget);
-        const startX = e.clientX;
-        const startY = e.clientY;
-        let started = false;
+    /* ---------- layout helpers (click based) ---------- */
+    const inRows = (k) => config.rows.includes(k);
+    const inColumns = (k) => config.columns.includes(k);
+    const valueCountOf = (k) => config.values.filter((v) => v.field === k).length;
+    const inUse = (k) => inRows(k) || inColumns(k) || valueCountOf(k) > 0;
 
-        const onMove = (ev) => {
-            if (!started) {
-                if (Math.abs(ev.clientX - startX) + Math.abs(ev.clientY - startY) < 5) return;
-                started = true;
-            }
-            ev.preventDefault();
-            setGhost({ label, x: ev.clientX / zoom, y: ev.clientY / zoom });
-            setDragOver(areaAt(ev.clientX, ev.clientY));
-        };
+    const changeConfig = (fn) => {
+        setRowLimit(ROW_STEP);
+        setConfig(fn);
+    };
 
-        const finish = (ev, drop) => {
-            window.removeEventListener("pointermove", onMove);
-            window.removeEventListener("pointerup", onUp);
-            window.removeEventListener("pointercancel", onCancel);
-            if (started && drop) {
-                const area = areaAt(ev.clientX, ev.clientY);
-                if (area) applyDrop(payload, area);
-            }
-            setGhost(null);
-            setDragOver(null);
-        };
-        const onUp = (ev) => finish(ev, true);
-        const onCancel = (ev) => finish(ev, false);
+    const addValue = (key) =>
+        changeConfig((prev) => ({
+            ...prev,
+            values: [
+                ...prev.values,
+                { uid: newUid(), field: key, agg: key === "processLoss" ? "avg" : FIELD_TYPE[key] === "measure" ? "sum" : "count", types: [] },
+            ],
+        }));
 
-        window.addEventListener("pointermove", onMove);
-        window.addEventListener("pointerup", onUp);
-        window.addEventListener("pointercancel", onCancel);
+    const addToArea = (key, area) => {
+        if (area === "values") return addValue(key);
+        changeConfig((prev) => {
+            const other = area === "rows" ? "columns" : "rows";
+            const next = { ...prev, rows: [...prev.rows], columns: [...prev.columns] };
+            next[other] = next[other].filter((k) => k !== key);
+            if (!next[area].includes(key)) next[area].push(key);
+            return next;
+        });
     };
 
     const removeField = (area, keyOrUid) =>
-        setConfig((prev) => {
+        changeConfig((prev) => {
             if (area === "values") return { ...prev, values: prev.values.filter((v) => v.uid !== keyOrUid) };
-            if (area === "filters") {
-                const f = { ...prev.filters };
-                delete f[keyOrUid];
-                return { ...prev, filters: f };
-            }
             return { ...prev, [area]: prev[area].filter((k) => k !== keyOrUid) };
         });
 
+    // R / C buttons: click again to remove
+    const toggleArea = (key, area) => {
+        if (config[area].includes(key)) removeField(area, key);
+        else addToArea(key, area);
+    };
+
+    const removeEverywhere = (key) =>
+        changeConfig((prev) => ({
+            ...prev,
+            rows: prev.rows.filter((k) => k !== key),
+            columns: prev.columns.filter((k) => k !== key),
+            values: prev.values.filter((v) => v.field !== key),
+        }));
+
+    // checkbox: tick = dimension goes to Rows, measure goes to Values
+    const toggleUse = (f) => {
+        if (inUse(f.key)) removeEverywhere(f.key);
+        else addToArea(f.key, f.type === "measure" ? "values" : "rows");
+    };
+
+    const moveItem = (area, index, dir) =>
+        changeConfig((prev) => {
+            const arr = [...prev[area]];
+            const to = index + dir;
+            if (to < 0 || to >= arr.length) return prev;
+            [arr[index], arr[to]] = [arr[to], arr[index]];
+            return { ...prev, [area]: arr };
+        });
+
+    const flipArea = (key, from) => addToArea(key, from === "rows" ? "columns" : "rows");
+
     const setAgg = (uid, agg) =>
-        setConfig((prev) => ({ ...prev, values: prev.values.map((v) => (v.uid === uid ? { ...v, agg } : v)) }));
+        changeConfig((prev) => ({ ...prev, values: prev.values.map((v) => (v.uid === uid ? { ...v, agg, title: undefined } : v)) }));
 
     const setTypes = (uid, types) =>
-        setConfig((prev) => ({ ...prev, values: prev.values.map((v) => (v.uid === uid ? { ...v, types: types || [] } : v)) }));
+        changeConfig((prev) => ({ ...prev, values: prev.values.map((v) => (v.uid === uid ? { ...v, types: types || [], title: undefined } : v)) }));
 
-    const setFilter = (field, arr) =>
-        setConfig((prev) => ({ ...prev, filters: { ...prev.filters, [field]: arr } }));
+    const resetLayout = () => {
+        setRowLimit(ROW_STEP);
+        setConfig(DEFAULT_CONFIG(orderType, finishMode));
+        setValueFilters({});
+    };
 
-    /* ---------- export ---------- */
+    const showRequirementView = () => {
+        setRowLimit(ROW_STEP);
+        setConfig(REQUIREMENT_CONFIG(orderType, finishMode));
+    };
+
+    const openFilterFor = (field, el) => setPopover({ kind: "filter", id: field, anchor: anchorOf(el) });
+
+    /* ---------- export (always exports ALL rows and columns) ---------- */
     const handleExport = async () => {
+        if (!pivot) return;
+        const showCellsX = pivot.colFields.length > 0 && pivot.values.length > 0;
+        const labelColsX = Math.max(1, pivot.rowFields.length);
+
         const wb = new ExcelJS.Workbook();
         const ws = wb.addWorksheet("Factory Pivot");
 
         const head = [...pivot.rowFields.map((f) => FIELD_LABEL[f] || f)];
         if (!pivot.rowFields.length) head.push("");
-        if (showCells) {
+        if (showCellsX) {
             pivot.colList.forEach((t) => pivot.values.forEach((v) => head.push(`${t.join(" | ")} - ${valueLabel(v)}`)));
         }
         pivot.values.forEach((v) => head.push(`Total - ${valueLabel(v)}`));
@@ -997,7 +1289,7 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
 
         pivot.rowList.forEach((entry) => {
             const row = pivot.rowFields.length ? [...entry.tuple] : ["All"];
-            if (showCells) {
+            if (showCellsX) {
                 pivot.colKeys.forEach((ck) =>
                     pivot.values.forEach((v, i) => row.push(finalize(entry.cells.get(ck)?.[i], v.agg)))
                 );
@@ -1007,8 +1299,8 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
         });
 
         const gt = ["GRAND TOTAL"];
-        for (let i = 1; i < labelCols; i++) gt.push("");
-        if (showCells) {
+        for (let i = 1; i < labelColsX; i++) gt.push("");
+        if (showCellsX) {
             pivot.colKeys.forEach((ck) =>
                 pivot.values.forEach((v, i) => gt.push(finalize(pivot.colTotals.get(ck)?.[i], v.agg)))
             );
@@ -1028,7 +1320,17 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
         URL.revokeObjectURL(url);
     };
 
-    if (!isOpen) return null;
+    if (!isOpen || !pivot) return null;
+
+    const showCells = pivot.colFields.length > 0 && pivot.values.length > 0;
+    const labelCols = Math.max(1, pivot.rowFields.length);
+
+    /* what is actually drawn */
+    const totalRows = pivot.rowList.length;
+    const renderRows = totalRows > rowLimit ? pivot.rowList.slice(0, rowLimit) : pivot.rowList;
+    const colsTrimmed = showCells && pivot.colKeys.length > MAX_RENDER_COLS;
+    const renderColList = colsTrimmed ? pivot.colList.slice(0, MAX_RENDER_COLS) : pivot.colList;
+    const renderColKeys = colsTrimmed ? pivot.colKeys.slice(0, MAX_RENDER_COLS) : pivot.colKeys;
 
     const modalStyle = {
         position: "fixed",
@@ -1042,31 +1344,57 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
 
     const innerStyle = isFullscreen
         ? { background: "#fff", width: "100%", height: "100%", display: "flex", flexDirection: "column", overflow: "hidden", borderRadius: 0 }
-        : { background: "#fff", width: "95%", maxWidth: 1200, height: "90%", borderRadius: 12, display: "flex", flexDirection: "column", overflow: "hidden" };
+        : { background: "#fff", width: "95%", maxWidth: 1300, height: "90%", borderRadius: 12, display: "flex", flexDirection: "column", overflow: "hidden" };
 
     const th = { border: "1px solid #e5e7eb", padding: 8, background: "#f3f4f6", textAlign: "center", fontSize: 12 };
     const thTotal = { ...th, background: "#e0f2fe" };
     const td = { border: "1px solid #e5e7eb", padding: 8, textAlign: "right", fontVariantNumeric: "tabular-nums" };
     const tdGt = { border: "2px solid #e5e7eb", padding: 10, textAlign: "right", fontWeight: "bold", fontVariantNumeric: "tabular-nums", fontSize: 13, background: "#E8F5E9" };
     const miniBtn = { fontSize: 10, border: "1px solid #93C5FD", background: "#fff", borderRadius: 4, padding: "1px 5px", cursor: "pointer" };
-    const dragChip = { userSelect: "none", WebkitUserSelect: "none", touchAction: "none", cursor: "grab" };
+    const arrowBtn = { background: "none", border: "none", cursor: "pointer", fontSize: 11, padding: "0 2px", color: "#374151" };
 
-    const popOptions = popover
-        ? popover.kind === "types" ? typeOptions : optionsFor(popover.id)
-        : [];
-    const popSelected = popover
-        ? popover.kind === "types"
-            ? config.values.find((v) => v.uid === popover.id)?.types || []
-            : config.filters[popover.id] || []
-        : [];
+    /* popover selection */
+    let popSelected = [];
+    if (popover) {
+        if (popover.kind === "types") {
+            popSelected = config.values.find((v) => v.uid === popover.id)?.types || [];
+        } else {
+            // ignore stale selections that no longer exist in the (cascaded) list
+            const optSet = new Set(popOptions);
+            popSelected = (valueFilters[popover.id] || []).filter((o) => optSet.has(o));
+        }
+    }
+
+    const q = fieldSearch.trim().toLowerCase();
+    const visibleFields = PIVOT_FIELDS.filter((f) => !q || f.label.toLowerCase().includes(q));
+    const grouped = visibleFields.reduce((acc, f) => {
+        (acc[f.group] = acc[f.group] || []).push(f);
+        return acc;
+    }, {});
+
+    const menuField = fieldMenu ? fieldMenu.key : null;
 
     return (
         <div style={modalStyle}>
+            <style>{`
+                .pv-field { display:flex; align-items:center; gap:6px; padding:4px 6px; background:#f3f4f6; border-radius:4px; margin-bottom:4px; font-size:12px; }
+                .pv-field.pv-used { background:#e0f2fe; }
+                .pv-name { flex:1; text-align:left; background:none; border:none; cursor:pointer; font:inherit; padding:0; color:#1F2937; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+                .pv-name:hover { text-decoration:underline; color:#1D4ED8; }
+                .pv-mini { min-width:20px; height:20px; font-size:10px; font-weight:700; border:1px solid #b9c2c7; background:#fff; border-radius:4px; cursor:pointer; padding:0 4px; color:#374151; display:inline-flex; align-items:center; justify-content:center; }
+                .pv-mini:hover { background:#E8F5E9; }
+                .pv-mini.pv-on { background:#16A34A; color:#fff; border-color:#15803D; }
+                .pv-mini.pv-filt { background:#FACC15; border-color:#EAB308; color:#1F2937; }
+                .pv-chip { background:#e0f2fe; padding:4px 6px; border-radius:4px; margin-bottom:4px; font-size:11px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; }
+                .pv-fchip { display:inline-flex; align-items:center; gap:6px; background:#FEF9C3; border:1px solid #EAB308; border-radius:999px; padding:3px 6px 3px 10px; font-size:12px; cursor:pointer; }
+                .pv-fchip button { border:none; background:none; cursor:pointer; color:#B91C1C; font-weight:700; padding:0 2px; }
+            `}</style>
+
             <div style={innerStyle}>
                 <div style={{ padding: 16, background: HEADER_BG, color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <h3 style={{ margin: 0 }}>
                         Pivot Analysis: {factory}
-                        {orderType ? ` (${orderType.replace("Order", "").toUpperCase()})` : ""}
+                        {orderType ? ` (${prettyLabel(orderType)})` : ""}
                     </h3>
                     <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                         <button
@@ -1080,67 +1408,126 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
                     </div>
                 </div>
 
-                <div style={{ padding: 12, background: "#f9fafb", borderBottom: "1px solid #e5e7eb", display: "flex", gap: 12, alignItems: "center" }}>
+                <div style={{ padding: 12, background: "#f9fafb", borderBottom: "1px solid #e5e7eb", display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
                     <button onClick={handleExport} className="ps-btn ps-btn-ok">Export Excel</button>
+                    <button onClick={resetLayout} className="ps-btn ps-btn-light" title="Back to the default stock view, no filters">Reset</button>
+                    <button onClick={showRequirementView} className="ps-btn ps-btn-light" title="Finish required, additional, process loss and yarn required per buyer">Requirement view</button>
                     <span style={{ fontSize: 12, color: "#666" }}>
-                        {error ? <span style={{ color: "#ef4444", fontWeight: "bold" }}>{error}</span> : `${records.length} records loaded`}
+                        {error ? (
+                            <span style={{ color: "#ef4444", fontWeight: "bold" }}>{error}</span>
+                        ) : activeFilters.length ? (
+                            `${filteredRecords.length} of ${records.length} records (filtered)`
+                        ) : (
+                            `${records.length} records loaded`
+                        )}
                     </span>
                     <span style={{ fontSize: 11, color: "#9CA3AF", marginLeft: "auto" }}>
-                        Drag a field into Filters / Rows / Columns / Values, or double-click it
+                        {STOCK_VIEW[orderType] ? "Stock view (delivery - return - received). " : finishMode ? "Finish fabric stock view. " : ""}Tick a field, use R / C / V, or click a field name for more options. Use the funnel to pick values.
                     </span>
                 </div>
 
                 <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
                     {/* LEFT PANEL */}
-                    <div style={{ width: 300, borderRight: "1px solid #e5e7eb", overflowY: "auto", padding: 12, background: "#fff" }}>
-                        <h4 style={{ margin: "0 0 10px", fontSize: 13, fontWeight: "bold", textTransform: "uppercase", color: "#666" }}>Fields</h4>
-                        {Object.entries(
-                            PIVOT_FIELDS.reduce((acc, f) => {
-                                (acc[f.group] = acc[f.group] || []).push(f);
-                                return acc;
-                            }, {})
-                        ).map(([group, fields]) => (
+                    <div style={{ width: 340, borderRight: "1px solid #e5e7eb", overflowY: "auto", padding: 12, background: "#fff", flexShrink: 0 }}>
+                        <h4 style={{ margin: "0 0 8px", fontSize: 13, fontWeight: "bold", textTransform: "uppercase", color: "#666" }}>Fields</h4>
+                        <input
+                            className="ps-search"
+                            placeholder="Search fields..."
+                            value={fieldSearch}
+                            onChange={(e) => setFieldSearch(e.target.value)}
+                            style={{ marginBottom: 10 }}
+                        />
+
+                        {Object.entries(grouped).map(([group, fields]) => (
                             <div key={group} style={{ marginBottom: 12 }}>
                                 <div style={{ fontSize: 11, fontWeight: "bold", color: "#999", marginBottom: 4 }}>{group}</div>
-                                {fields.map((f) => (
-                                    <div
-                                        key={f.key}
-                                        onPointerDown={(e) => beginDrag(e, { key: f.key, source: "list" }, f.label)}
-                                        onDoubleClick={() => applyDrop({ key: f.key, source: "list" }, f.type === "measure" ? "values" : "rows")}
-                                        title="Drag to an area below, or double-click to add"
-                                        style={{ ...dragChip, padding: "6px 8px", background: "#f3f4f6", borderRadius: 4, marginBottom: 4, fontSize: 12, display: "flex", justifyContent: "space-between" }}
-                                    >
-                                        <span>{f.label}</span>
-                                        {f.type === "measure" && <span style={{ color: "#16A34A", fontWeight: "bold" }}>Σ</span>}
-                                    </div>
-                                ))}
+                                {fields.map((f) => {
+                                    const used = inUse(f.key);
+                                    const isMeasure = f.type === "measure";
+                                    const fsel = valueFilters[f.key];
+                                    const filtered = Array.isArray(fsel) && fsel.length > 0;
+                                    return (
+                                        <div key={f.key} className={`pv-field${used ? " pv-used" : ""}`}>
+                                            <input
+                                                type="checkbox"
+                                                checked={used}
+                                                onChange={() => toggleUse(f)}
+                                                title={isMeasure ? "Tick to add to Values" : "Tick to add to Rows"}
+                                                style={{ cursor: "pointer", flexShrink: 0 }}
+                                            />
+                                            <button
+                                                type="button"
+                                                className="pv-name"
+                                                title="Click for options"
+                                                onClick={(e) => setFieldMenu({ key: f.key, anchor: anchorOf(e.currentTarget) })}
+                                            >
+                                                {f.label}
+                                            </button>
+                                            <div style={{ display: "flex", gap: 3, alignItems: "center", flexShrink: 0 }}>
+                                                {isMeasure ? (
+                                                    <button
+                                                        type="button"
+                                                        className={`pv-mini${valueCountOf(f.key) ? " pv-on" : ""}`}
+                                                        title="Add to Values"
+                                                        onClick={() => addValue(f.key)}
+                                                    >
+                                                        V{valueCountOf(f.key) > 1 ? ` ${valueCountOf(f.key)}` : ""}
+                                                    </button>
+                                                ) : (
+                                                    <>
+                                                        <button
+                                                            type="button"
+                                                            className={`pv-mini${inRows(f.key) ? " pv-on" : ""}`}
+                                                            title={inRows(f.key) ? "In Rows - click to remove" : "Add to Rows"}
+                                                            onClick={() => toggleArea(f.key, "rows")}
+                                                        >
+                                                            R
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className={`pv-mini${inColumns(f.key) ? " pv-on" : ""}`}
+                                                            title={inColumns(f.key) ? "In Columns - click to remove" : "Add to Columns"}
+                                                            onClick={() => toggleArea(f.key, "columns")}
+                                                        >
+                                                            C
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            className={`pv-mini${filtered ? " pv-filt" : ""}`}
+                                                            title="Choose values (search + checkboxes)"
+                                                            onClick={(e) => openFilterFor(f.key, e.currentTarget)}
+                                                        >
+                                                            <FunnelIcon />
+                                                            {filtered ? <span style={{ marginLeft: 3 }}>{fsel.length}</span> : null}
+                                                        </button>
+                                                    </>
+                                                )}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
                             </div>
                         ))}
+                        {!visibleFields.length && <div style={{ fontSize: 12, color: "#9CA3AF" }}>No fields match</div>}
 
                         <div style={{ marginTop: 20, borderTop: "1px solid #eee", paddingTop: 12 }}>
-                            <h4 style={{ margin: "0 0 10px", fontSize: 13, fontWeight: "bold", textTransform: "uppercase", color: "#666" }}>Areas</h4>
-                            {AREAS.map((area) => {
-                                const items = area === "filters" ? Object.keys(config.filters) : config[area];
+                            <h4 style={{ margin: "0 0 10px", fontSize: 13, fontWeight: "bold", textTransform: "uppercase", color: "#666" }}>Layout</h4>
+                            {AREA_LIST.map((area) => {
+                                const items = config[area];
                                 return (
-                                    <div
-                                        key={area}
-                                        data-area={area}
-                                        style={{ minHeight: 60, border: `1px dashed ${dragOver === area ? "#16A34A" : "#ccc"}`, borderRadius: 6, padding: 8, marginBottom: 8, background: dragOver === area ? "#ecfdf5" : "#fff" }}
-                                    >
-                                        <div style={{ fontSize: 10, fontWeight: "bold", color: "#999", marginBottom: 6, textTransform: "uppercase" }}>{area}</div>
-                                        {items.map((item) => {
+                                    <div key={area} style={{ minHeight: 48, border: "1px dashed #ccc", borderRadius: 6, padding: 8, marginBottom: 8, background: "#fff" }}>
+                                        <div style={{ fontSize: 10, fontWeight: "bold", color: "#999", marginBottom: 6, textTransform: "uppercase" }}>
+                                            {AREA_TITLES[area]}
+                                        </div>
+                                        {!items.length && <div style={{ fontSize: 11, color: "#9CA3AF" }}>Empty</div>}
+                                        {items.map((item, idx) => {
                                             const isVal = area === "values";
                                             const key = isVal ? item.field : item;
                                             const uid = isVal ? item.uid : null;
-                                            const label = FIELD_LABEL[key] || key;
-                                            const fsel = area === "filters" ? config.filters[key] : null;
+                                            const label = (isVal && item.title) || FIELD_LABEL[key] || key;
 
                                             return (
-                                                <div
-                                                    key={uid || key}
-                                                    onPointerDown={(e) => beginDrag(e, { key, uid, source: area }, label)}
-                                                    style={{ ...dragChip, background: "#e0f2fe", padding: "4px 6px", borderRadius: 4, marginBottom: 4, fontSize: 11, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}
-                                                >
+                                                <div key={uid || key} className="pv-chip">
                                                     <span style={{ fontWeight: 600 }}>{label}</span>
                                                     <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
                                                         {isVal && (
@@ -1158,13 +1545,16 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
                                                                 </button>
                                                             </>
                                                         )}
-                                                        {area === "filters" && (
+                                                        <button type="button" style={arrowBtn} title="Move up" disabled={idx === 0} onClick={() => moveItem(area, idx, -1)}>↑</button>
+                                                        <button type="button" style={arrowBtn} title="Move down" disabled={idx === items.length - 1} onClick={() => moveItem(area, idx, 1)}>↓</button>
+                                                        {!isVal && (
                                                             <button
                                                                 type="button"
-                                                                style={{ ...miniBtn, ...(fsel ? { background: "#FACC15", borderColor: "#EAB308" } : {}) }}
-                                                                onClick={(e) => setPopover({ kind: "filter", id: key, anchor: anchorOf(e.currentTarget) })}
+                                                                style={arrowBtn}
+                                                                title={area === "rows" ? "Move to Columns" : "Move to Rows"}
+                                                                onClick={() => flipArea(key, area)}
                                                             >
-                                                                {fsel ? `${fsel.length} selected` : "All"} ▾
+                                                                ⇄
                                                             </button>
                                                         )}
                                                         <button onClick={() => removeField(area, uid || key)} style={{ background: "none", border: "none", color: "#ef4444", cursor: "pointer", fontWeight: "bold" }}>×</button>
@@ -1180,6 +1570,42 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
 
                     {/* PIVOT TABLE */}
                     <div style={{ flex: 1, overflow: "auto", padding: 20, background: "#f9fafb" }}>
+                        {activeFilters.length > 0 && (
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginBottom: 12 }}>
+                                <span style={{ fontSize: 11, fontWeight: 700, color: "#6B7280", textTransform: "uppercase" }}>Filters:</span>
+                                {activeFilters.map(([f, arr]) => (
+                                    <span
+                                        key={f}
+                                        className="pv-fchip"
+                                        title={arr.join(", ")}
+                                        onClick={(e) => openFilterFor(f, e.currentTarget)}
+                                    >
+                                        {FIELD_LABEL[f]}: {arr.length === 1 ? arr[0] : `${arr.length} selected`}
+                                        <button
+                                            type="button"
+                                            title="Remove this filter"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                setFilter(f, null);
+                                            }}
+                                        >
+                                            ×
+                                        </button>
+                                    </span>
+                                ))}
+                                <button type="button" className="ps-btn ps-btn-light" style={{ padding: "3px 10px", fontSize: 12 }} onClick={clearAllFilters}>
+                                    Clear all
+                                </button>
+                            </div>
+                        )}
+
+                        {colsTrimmed && (
+                            <div style={{ marginBottom: 12, padding: "8px 12px", background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: 8, fontSize: 12, color: "#92400E" }}>
+                                Showing the first {MAX_RENDER_COLS} of {pivot.colKeys.length} columns to keep the page fast. Totals are still complete, and Export Excel contains every column.
+                                Tip: put fewer-valued fields in Columns.
+                            </div>
+                        )}
+
                         {loading ? (
                             <p>Loading data...</p>
                         ) : error ? (
@@ -1199,7 +1625,7 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
                                               ))
                                             : <th rowSpan={showCells ? 2 : 1} style={th}></th>}
                                         {showCells &&
-                                            pivot.colList.map((tuple, ci) => (
+                                            renderColList.map((tuple, ci) => (
                                                 <th key={ci} colSpan={pivot.values.length} style={th}>{tuple.join(" | ")}</th>
                                             ))}
                                         {pivot.values.length > 0 &&
@@ -1211,7 +1637,7 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
                                     </tr>
                                     {showCells && (
                                         <tr>
-                                            {pivot.colKeys.map((ck) =>
+                                            {renderColKeys.map((ck) =>
                                                 pivot.values.map((v) => (
                                                     <th key={`${ck}-${v.uid}`} style={{ ...th, fontSize: 11 }}>{valueLabel(v)}</th>
                                                 ))
@@ -1224,53 +1650,74 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
                                 </thead>
 
                                 <tbody>
-                                    {pivot.rowList.map((entry, ri) => (
+                                    {renderRows.map((entry, ri) => (
                                         <tr key={entry.key}>
                                             {pivot.rowFields.length
-                                                ? pivot.rowFields.map((f, l) =>
-                                                      pivot.rowSpans[ri][l] === 0 ? null : (
-                                                          <td key={f} rowSpan={pivot.rowSpans[ri][l]} style={{ border: "1px solid #e5e7eb", padding: 8, verticalAlign: "top" }}>
+                                                ? pivot.rowFields.map((f, l) => {
+                                                      const span = pivot.rowSpans[ri][l];
+                                                      if (span === 0) return null;
+                                                      // a merged cell must not reach past the rows that are rendered
+                                                      const visibleSpan = Math.min(span, renderRows.length - ri);
+                                                      return (
+                                                          <td key={f} rowSpan={visibleSpan} style={{ border: "1px solid #e5e7eb", padding: 8, verticalAlign: "top" }}>
                                                               {entry.tuple[l]}
                                                           </td>
-                                                      )
-                                                  )
+                                                      );
+                                                  })
                                                 : <td style={{ border: "1px solid #e5e7eb", padding: 8 }}>All</td>}
                                             {showCells &&
-                                                pivot.colKeys.map((ck) =>
+                                                renderColKeys.map((ck) =>
                                                     pivot.values.map((v, vi) => (
                                                         <td key={`${ck}-${v.uid}`} style={td}>
-                                                            {fmtAgg(finalize(entry.cells.get(ck)?.[vi], v.agg), v.agg)}
+                                                            {fmtAgg(finalize(entry.cells.get(ck)?.[vi], v.agg), v.agg, v.field)}
                                                         </td>
                                                     ))
                                                 )}
                                             {pivot.values.map((v, vi) => (
                                                 <td key={`t-${v.uid}`} style={{ ...td, fontWeight: "bold", background: "#f9fafb" }}>
-                                                    {fmtAgg(finalize(entry.total[vi], v.agg), v.agg)}
+                                                    {fmtAgg(finalize(entry.total[vi], v.agg), v.agg, v.field)}
                                                 </td>
                                             ))}
                                         </tr>
                                     ))}
 
-                                    {pivot.rowList.length > 0 && pivot.values.length > 0 && (
+                                    {totalRows > renderRows.length && (
+                                        <tr>
+                                            <td
+                                                colSpan={labelCols + (showCells ? renderColKeys.length * pivot.values.length : 0) + pivot.values.length}
+                                                style={{ padding: 12, textAlign: "center", background: "#FFFBEB", color: "#92400E", fontSize: 12 }}
+                                            >
+                                                Showing {renderRows.length} of {totalRows} rows.{" "}
+                                                <button type="button" className="ps-btn ps-btn-light" style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => setRowLimit((n) => n + ROW_STEP)}>
+                                                    Show {Math.min(ROW_STEP, totalRows - renderRows.length)} more
+                                                </button>{" "}
+                                                <button type="button" className="ps-btn ps-btn-light" style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => setRowLimit(totalRows)}>
+                                                    Show all
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    )}
+
+                                    {totalRows > 0 && pivot.values.length > 0 && (
                                         <tr>
                                             <td colSpan={labelCols} style={{ ...tdGt, textAlign: "center" }}>GRAND TOTAL</td>
                                             {showCells &&
-                                                pivot.colKeys.map((ck) =>
+                                                renderColKeys.map((ck) =>
                                                     pivot.values.map((v, vi) => (
                                                         <td key={`gt-${ck}-${v.uid}`} style={tdGt}>
-                                                            {fmtAgg(finalize(pivot.colTotals.get(ck)?.[vi], v.agg), v.agg)}
+                                                            {fmtAgg(finalize(pivot.colTotals.get(ck)?.[vi], v.agg), v.agg, v.field)}
                                                         </td>
                                                     ))
                                                 )}
                                             {pivot.values.map((v, vi) => (
                                                 <td key={`gtt-${v.uid}`} style={{ ...tdGt, border: "2px solid #16A34A", background: "#DCEFD9" }}>
-                                                    {fmtAgg(finalize(pivot.grand[vi], v.agg), v.agg)}
+                                                    {fmtAgg(finalize(pivot.grand[vi], v.agg), v.agg, v.field)}
                                                 </td>
                                             ))}
                                         </tr>
                                     )}
 
-                                    {pivot.rowList.length === 0 && !error && (
+                                    {totalRows === 0 && !error && (
                                         <tr>
                                             <td colSpan={10} style={{ padding: 20, textAlign: "center", color: "#999" }}>
                                                 No data to display. Add fields to Rows/Columns/Values, or loosen the filters.
@@ -1284,27 +1731,21 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
                 </div>
             </div>
 
-            {/* floating chip that follows the pointer while dragging */}
-            {ghost && (
-                <div
-                    style={{
-                        position: "fixed",
-                        left: ghost.x + 10,
-                        top: ghost.y + 10,
-                        zIndex: 4000,
-                        pointerEvents: "none",
-                        background: "#16A34A",
-                        color: "#fff",
-                        padding: "4px 10px",
-                        borderRadius: 6,
-                        fontSize: 12,
-                        fontWeight: 600,
-                        boxShadow: "0 4px 12px rgba(0,0,0,0.25)",
-                        whiteSpace: "nowrap",
-                    }}
-                >
-                    {ghost.label}
-                </div>
+            {fieldMenu && (
+                <FieldMenu
+                    key={fieldMenu.key}
+                    anchor={fieldMenu.anchor}
+                    fieldKey={menuField}
+                    inRows={inRows(menuField)}
+                    inColumns={inColumns(menuField)}
+                    valueCount={valueCountOf(menuField)}
+                    inUse={inUse(menuField)}
+                    onToggleArea={(area) => toggleArea(menuField, area)}
+                    onAddValue={() => addValue(menuField)}
+                    onFilter={() => setPopover({ kind: "filter", id: menuField, anchor: fieldMenu.anchor })}
+                    onRemove={() => removeEverywhere(menuField)}
+                    onClose={() => setFieldMenu(null)}
+                />
             )}
 
             {popover && (
@@ -2257,6 +2698,7 @@ const PartyStockGlance = () => {
                 onClose={() => setIsPivotOpen(false)}
                 factory={detailFactory}
                 orderType={detailOrderType}
+                tabKey={activeKey}
                 dateFrom={dateFrom}
                 dateTo={dateTo}
                 monthsKey={monthsKey}

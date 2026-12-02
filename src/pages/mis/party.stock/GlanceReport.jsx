@@ -819,11 +819,12 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
 
     useEffect(() => {
         if (isOpen) {
+            // ✅ Default: only Buyer Name + Work Order Qty. Everything else is optional.
             setConfig({
                 filters: {},
-                rows: ["buyerName", "jobNo", "color"],
-                columns: ["deliveryType"],
-                values: [{ uid: newUid(), field: "deliveryQty", agg: "sum", types: [] }],
+                rows: ["buyerName"],
+                columns: [],
+                values: [{ uid: newUid(), field: "workOrderQty", agg: "sum", types: [] }],
             });
             setError("");
             setIsFullscreen(false);
@@ -837,7 +838,7 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
             setError("");
             const params = new URLSearchParams();
             params.set("factory", factory);
-            if (orderType) params.set("orderType", orderType); // ✅ NEW
+            if (orderType) params.set("orderType", orderType);
             if (dateFrom) params.set("fromDate", dateFrom);
             if (dateTo) params.set("toDate", dateTo);
             if (monthsKey) params.set("months", monthsKey);
@@ -990,20 +991,20 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, dateFrom, date
 
     if (!isOpen) return null;
 
-const modalStyle = {
-    position: "fixed",
-    inset: 0,
-    zIndex: 2000,
-    background: isFullscreen ? "#fff" : "rgba(0,0,0,0.5)",
-    display: "flex",
-    alignItems: isFullscreen ? "stretch" : "center",
-    justifyContent: "center",
-};
+    const modalStyle = {
+        position: "fixed",
+        inset: 0,
+        zIndex: 2000,
+        background: isFullscreen ? "#fff" : "rgba(0,0,0,0.5)",
+        display: "flex",
+        alignItems: isFullscreen ? "stretch" : "center",
+        justifyContent: "center",
+    };
 
-const innerStyle = isFullscreen
-    ? { background: "#fff", width: "100%", height: "100%", display: "flex", flexDirection: "column", overflow: "hidden", borderRadius: 0 }
-    : { background: "#fff", width: "95%", maxWidth: 1200, height: "90%", borderRadius: 12, display: "flex", flexDirection: "column", overflow: "hidden" };
-    
+    const innerStyle = isFullscreen
+        ? { background: "#fff", width: "100%", height: "100%", display: "flex", flexDirection: "column", overflow: "hidden", borderRadius: 0 }
+        : { background: "#fff", width: "95%", maxWidth: 1200, height: "90%", borderRadius: 12, display: "flex", flexDirection: "column", overflow: "hidden" };
+
     const th = { border: "1px solid #e5e7eb", padding: 8, background: "#f3f4f6", textAlign: "center", fontSize: 12 };
     const thTotal = { ...th, background: "#e0f2fe" };
     const td = { border: "1px solid #e5e7eb", padding: 8, textAlign: "right", fontVariantNumeric: "tabular-nums" };

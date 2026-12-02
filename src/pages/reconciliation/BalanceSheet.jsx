@@ -151,6 +151,13 @@ const loadExcelJS = () => {
 
 /* ===== DATA: server response -> table rows ===== */
 
+// Which table an order type belongs to. yarnDyeingOrder has no table on this sheet.
+const ORDER_TYPE_TO_GROUP = {
+    knittingOrder: "yarn",
+    dyeingOrder: "dyeing",
+    aopOrder: "aop",
+};
+
 // One job from the API (dyeingRows + deliveryTypeTotals) -> yarnRows / dyeingRows / aopRows
 const transformJob = (job) => {
     const yarnRows = [];
@@ -177,10 +184,31 @@ const transformJob = (job) => {
             dt["AOP Finish Fabric Rcvd"] ||
             dt["Return From Aop"];
 
-        // A factory with a work order but no deliveries yet is kept in the Yarn table
-        const hasNothing = !hasYarn && !hasDyeing && !hasAop;
+        // ✅ FIX: decide the table by the work order type when the API sends it.
+        // Before, any factory without deliveries was dumped into the Yarn table,
+        // so dyeing / AOP factories appeared under Knitting.
+        const orderType = row.orderType || row.workOrderType || "";
+        const group = ORDER_TYPE_TO_GROUP[orderType];
 
-        if (hasYarn || hasNothing) {
+        // known order type that has no table on this sheet (e.g. yarnDyeingOrder) -> skip
+        if (orderType && !group) return;
+
+        let toYarn;
+        let toDyeing;
+        let toAop;
+        if (group) {
+            // trust the order type: the row goes only to its own table
+            toYarn = group === "yarn";
+            toDyeing = group === "dyeing";
+            toAop = group === "aop";
+        } else {
+            // no order type from the API: use deliveries only (no "empty -> Yarn" fallback)
+            toYarn = !!hasYarn;
+            toDyeing = !!hasDyeing;
+            toAop = !!hasAop;
+        }
+
+        if (toYarn) {
             yarnRows.push({
                 factory: row.factoryName,
                 req: row.workOrderQty || 0,
@@ -190,7 +218,7 @@ const transformJob = (job) => {
             });
         }
 
-        if (hasDyeing) {
+        if (toDyeing) {
             dyeingRows.push({
                 factoryName: row.factoryName,
                 greyDelivery: dt["Grey Delivery"] || 0,
@@ -203,7 +231,7 @@ const transformJob = (job) => {
             });
         }
 
-        if (hasAop) {
+        if (toAop) {
             aopRows.push({
                 factoryName: row.factoryName,
                 sentForAop: dt["Sent For Aop"] || 0,
@@ -746,7 +774,7 @@ const BalanceSheet = () => {
                 "YARN / KNITTING", "", "", "", "", "", "", "",
                 "DYEING", "", "", "", "", "", "",
                 "AOP", "", "", "", "", "", "",
-                
+
             ]);
             groupHeaderRow.height = 22;
             ws.mergeCells(1, 1, 1, 8);
@@ -1277,7 +1305,7 @@ const BalanceSheet = () => {
                                 className="px-0 py-2 text-center text-[10px] font-bold uppercase tracking-wide text-white border-r border-b border-[#b4bcc2]"
                                 style={{ position: 'sticky', top: 0, zIndex: 20, width: getColWidth('remarks'), backgroundColor: '#475569' }}
                             >
-                                
+
                             </th>
                         </tr>
                         <tr>

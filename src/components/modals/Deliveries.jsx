@@ -26,6 +26,12 @@ const isEmptyValue = (v) => {
 const GREY_FABRIC_RECEIVED = "Grey Fabric Received";
 const GREY_DELIVERY = "Grey Delivery";
 
+// static default "To Factory" for Grey Fabric Received (user can change it)
+const GREY_FABRIC_RECEIVED_TO_FACTORY = "SELECT FACTORY";
+
+// NEW: special dropdown value that switches "To Factory" to a text input
+const OTHER_FACTORY_OPTION = "__other__";
+
 // NEW: factories offered in the "To Factory" dropdown for receive-type deliveries
 const RECEIVE_TO_FACTORIES = [
   "ADVANCED COMPOSITE",
@@ -80,8 +86,13 @@ const FACTORY_OPTIONAL_DELIVERY_TYPES = new Set([
 const isFactoryOptional = (deliveryType) =>
   FACTORY_OPTIONAL_DELIVERY_TYPES.has(deliveryType);
 
-const getDefaultFactories = (isReturnOrReceive, factoryName) => ({
-  toFactory: !isReturnOrReceive ? (factoryName || "") : "",
+// optional 3rd param deliveryType -> Grey Fabric Received gets the static To Factory default
+const getDefaultFactories = (isReturnOrReceive, factoryName, deliveryType) => ({
+  toFactory: !isReturnOrReceive
+    ? (factoryName || "")
+    : deliveryType === GREY_FABRIC_RECEIVED
+      ? GREY_FABRIC_RECEIVED_TO_FACTORY
+      : "",
   fromFactory: isReturnOrReceive ? (factoryName || "") : "",
 });
 
@@ -323,7 +334,11 @@ const DeliveryRowInputs = ({
   handleTypeChange,
   handleRemove,
 }) => {
-  const defaults = getDefaultFactories(isReturnOrReceive, group.factoryName);
+  // NEW: true when the user picked "Other (type manually)" in the To Factory dropdown
+  const [customToFactory, setCustomToFactory] = useState(false);
+
+  // pass the delivery type so Grey Fabric Received gets the static To Factory default
+  const defaults = getDefaultFactories(isReturnOrReceive, group.factoryName, rowChangedField.deliveryType);
 
   const toFactoryValue = rowChangedField.toFactory ?? defaults.toFactory;
   const fromFactoryValue = rowChangedField.fromFactory ?? defaults.fromFactory;
@@ -335,9 +350,22 @@ const DeliveryRowInputs = ({
   // it is added as an extra option so it never disappears from the field.
   const isReceive = isReceiveType(rowChangedField.deliveryType);
   const toFactoryOptions = [...RECEIVE_TO_FACTORIES];
-  if (toFactoryValue && !toFactoryOptions.includes(toFactoryValue)) {
+  if (!customToFactory && toFactoryValue && !toFactoryOptions.includes(toFactoryValue)) {
     toFactoryOptions.push(toFactoryValue);
   }
+
+  // NEW: dropdown change -> "Other" switches to the text input, any factory switches back
+  const handleToFactorySelect = (e) => {
+    if (e.target.value === OTHER_FACTORY_OPTION) {
+      setCustomToFactory(true);
+      handleEditOnChange(row.yarnId, {
+        target: { name: "toFactory", value: "", type: "text" },
+      });
+      return;
+    }
+    setCustomToFactory(false);
+    handleEditOnChange(row.yarnId, e);
+  };
 
   return (
     <div className="flex flex-wrap gap-2 items-end">
@@ -405,17 +433,32 @@ const DeliveryRowInputs = ({
         </span>
 
         {isReceive ? (
-          <select
-            onChange={(e) => handleEditOnChange(row.yarnId, e)}
-            name="toFactory"
-            value={toFactoryValue}
-            className="outline-none border border-gray-200 p-3 rounded-md w-40 text-xs bg-white"
-          >
-            <option value="">Select factory</option>
-            {toFactoryOptions.map((name) => (
-              <option key={name} value={name}>{name}</option>
-            ))}
-          </select>
+          <>
+            <select
+              onChange={handleToFactorySelect}
+              name="toFactory"
+              value={customToFactory ? OTHER_FACTORY_OPTION : toFactoryValue}
+              className="outline-none border border-gray-200 p-3 rounded-md w-40 text-xs bg-white"
+            >
+              {/* <option value=""> </option> */}
+              {toFactoryOptions.map((name) => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+              <option value={OTHER_FACTORY_OPTION}>OTHER (INPUT MANUALLY)</option>
+            </select>
+
+            {/* NEW: text input shown when "Other (type manually)" is selected */}
+            {customToFactory && (
+              <input
+                onChange={(e) => handleEditOnChange(row.yarnId, e)}
+                name="toFactory"
+                value={rowChangedField.toFactory ?? ""}
+                className="outline-none border border-gray-200 p-3 rounded-md w-40 text-xs"
+                type="text"
+                placeholder="Type factory name"
+              />
+            )}
+          </>
         ) : (
           <input
             onChange={(e) => handleEditOnChange(row.yarnId, e)}
@@ -760,7 +803,8 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
 
     const isReturnOrReceive = isReceiveOrReturnType(rowChangedField.deliveryType);
     const groupFactoryName = group?.factoryName || row.factoryName || ""; // knitting factory
-    const defaults = getDefaultFactories(isReturnOrReceive, groupFactoryName);
+    // pass the delivery type so Grey Fabric Received gets the static To Factory default
+    const defaults = getDefaultFactories(isReturnOrReceive, groupFactoryName, rowChangedField.deliveryType);
 
     const date = rowChangedField.date || new Date().toISOString().split("T")[0];
     const challanNo = rowChangedField.challanNo || "";
@@ -878,7 +922,8 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
     const date = representative.date || new Date().toISOString().split("T")[0];
     const challanNo = representative.challanNo;
     const fromFactory = representative.fromFactory ?? row.factoryName ?? "";
-    const toFactory = representative.toFactory ?? "";
+    // falls back to the static To Factory when the user hasn't changed it
+    const toFactory = representative.toFactory ?? GREY_FABRIC_RECEIVED_TO_FACTORY;
     if (!challanNo || !fromFactory || !toFactory) {
       return { error: "Enter Challan No, From Factory and To Factory before submitting Grey Received." };
     }

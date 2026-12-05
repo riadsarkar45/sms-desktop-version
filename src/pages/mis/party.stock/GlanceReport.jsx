@@ -852,6 +852,14 @@ const FunnelIcon = () => (
     </svg>
 );
 
+const PinIcon = ({ pinned }) => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill={pinned ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+        style={{ transform: pinned ? "none" : "rotate(45deg)", transition: "transform .15s ease" }}>
+        <path d="M12 17v5" />
+        <path d="M9 3h6l-1 7 3 3v2H7v-2l3-3-1-7z" />
+    </svg>
+);
+
 /* Excel-style checkbox popover. selected = [] / null means "all" */
 const CheckPopover = ({ anchor, options, selected, onApply, onClose }) => {
     const [search, setSearch] = useState("");
@@ -1061,6 +1069,15 @@ const REQUIREMENT_CONFIG = (orderTypeKey, finishMode) => {
     return { rows: ["buyerName"], columns: [], values };
 };
 
+const SIDEBAR_W = 340;
+const STRIP_W = 38;
+const HEAD_H = 34; // height of the first sticky header row
+const DRAG_THRESHOLD = 6; // pixels the mouse must move before a drag starts
+
+/* Rows and Columns hold fields (dimensions) and can swap items with each other.
+   Values hold measures and can only be reordered among themselves. */
+const canDropInto = (srcArea, dstArea) => (srcArea === "values" ? dstArea === "values" : dstArea !== "values");
+
 const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, tabKey, dateFrom, dateTo, monthsKey, axiosSecure }) => {
     // no process order type = Finish Fabric tab (Yarn Store has no stock view)
     const finishMode = !orderType && tabKey !== "yarnStore";
@@ -1074,6 +1091,193 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, tabKey, dateFr
     const [popover, setPopover] = useState(null); // { kind: "types" | "filter", id, anchor }
     const [fieldMenu, setFieldMenu] = useState(null); // { key, anchor }
     const [rowLimit, setRowLimit] = useState(ROW_STEP);
+    const [sidebarPinned, setSidebarPinned] = useState(true);
+    const [sidebarHover, setSidebarHover] = useState(false);
+    const [refreshKey, setRefreshKey] = useState(0);
+    const [exporting, setExporting] = useState(false);
+
+    /* ---------- drag & drop (pointer events: works in Tauri / WebView2 without any config) ----------
+       SMOOTH VERSION: nothing in React state changes while dragging, so the big table never re-renders.
+         - the floating label is moved with a ref + transform (once per animation frame)
+         - the drop marker / dimmed source / zone highlight are plain CSS classes added to the DOM
+           only when the hovered target really changes
+       Only the final drop changes React state (one pivot rebuild).
+       Drop on a header / chip -> inserted in front of it (Rows <-> Columns allowed)
+       Drop on a zone box      -> added at the end of that zone */
+    const ghostRef = useRef(null);
+    const dragCleanupRef = useRef(null);
+
+    const moveTo = useCallback((srcArea, from, dstArea, to) => {
+        if (!canDropInto(srcArea, dstArea)) return;
+        setRowLimit(ROW_STEP);
+        setConfig((prev) => {
+            const srcArr = [...prev[srcArea]];
+            if (from < 0 || from >= srcArr.length) return prev;
+            const [item] = srcArr.splice(from, 1);
+
+            if (srcArea === dstArea) {
+                const idx = to === null || to === undefined ? srcArr.length : Math.max(0, Math.min(to, srcArr.length));
+                srcArr.splice(idx, 0, item);
+                return { ...prev, [srcArea]: srcArr };
+            }
+
+            // Rows <-> Columns: a field can only live in one of them
+            const dstArr = prev[dstArea].filter((k) => k !== item);
+            const idx = to === null || to === undefined ? dstArr.length : Math.max(0, Math.min(to, dstArr.length));
+            dstArr.splice(idx, 0, item);
+            return { ...prev, [srcArea]: srcArr, [dstArea]: dstArr };
+        });
+    }, []);
+
+    const startDrag = useCallback(
+        (e, area, index, label) => {
+            if (e.button !== undefined && e.button !== 0) return; // left button / touch only
+            // clicks on buttons / dropdowns inside a chip must keep working
+            if (e.target && e.target.closest && e.target.closest("button, select, input, option")) return;
+            e.preventDefault();
+
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const zoom = getZoom(e.currentTarget);
+            const ghost = ghostRef.current;
+
+            let active = false;
+            let raf = 0;
+            let lastX = startX;
+            let lastY = startY;
+            let lastKey = null;
+            let targetEls = []; // [element, className]
+            let srcEls = [];
+            let zoneEls = [];
+
+            const hit = (x, y) => {
+                const el = document.elementFromPoint(x, y);
+                const t = el && el.closest ? el.closest("[data-drag-area],[data-drop-zone]") : null;
+                if (!t) return null;
+                if (t.hasAttribute("data-drag-area")) {
+                    const a = t.getAttribute("data-drag-area");
+                    if (!canDropInto(area, a)) return null;
+                    return { area: a, index: Number(t.getAttribute("data-drag-index")) };
+                }
+                const z = t.getAttribute("data-drop-zone");
+                if (!canDropInto(area, z)) return null;
+                return { area: z, index: null };
+            };
+
+            const clearTarget = () => {
+                targetEls.forEach(([el, cls]) => el.classList.remove(cls));
+                targetEls = [];
+            };
+
+            // marks the hovered target - only touches the DOM when the target changed
+            const showTarget = (t) => {
+                const key = t ? `${t.area}:${t.index}` : "";
+                if (key === lastKey) return;
+                lastKey = key;
+                clearTarget();
+                if (!t) return;
+                if (t.index === null) {
+                    document.querySelectorAll(`[data-drop-zone="${t.area}"]`).forEach((el) => {
+                        el.classList.add("pv-zone-over");
+                        targetEls.push([el, "pv-zone-over"]);
+                    });
+                    return;
+                }
+                if (t.area === area && t.index === index) return; // hovering the item itself
+                // same zone moving forward lands AFTER the hovered item, everything else lands BEFORE it
+                const cls = t.area === area && t.index > index ? "pv-drop-after" : "pv-drop-before";
+                document.querySelectorAll(`[data-drag-area="${t.area}"][data-drag-index="${t.index}"]`).forEach((el) => {
+                    el.classList.add(cls);
+                    targetEls.push([el, cls]);
+                });
+            };
+
+            const frame = () => {
+                raf = 0;
+                if (!active) return;
+                if (ghost) ghost.style.transform = `translate3d(${lastX / zoom + 12}px, ${lastY / zoom + 12}px, 0)`;
+                showTarget(hit(lastX, lastY));
+            };
+
+            const begin = () => {
+                active = true;
+                document.body.classList.add("pv-dragging");
+                document.body.style.userSelect = "none";
+                if (ghost) {
+                    ghost.textContent = label;
+                    ghost.style.transform = `translate3d(${startX / zoom + 12}px, ${startY / zoom + 12}px, 0)`;
+                    ghost.style.display = "block";
+                }
+                srcEls = Array.from(document.querySelectorAll(`[data-drag-area="${area}"][data-drag-index="${index}"]`));
+                srcEls.forEach((el) => el.classList.add("pv-src"));
+                zoneEls = Array.from(document.querySelectorAll("[data-drop-zone]")).filter((el) =>
+                    canDropInto(area, el.getAttribute("data-drop-zone"))
+                );
+                zoneEls.forEach((el) => el.classList.add("pv-zone-ok"));
+            };
+
+            const cleanup = () => {
+                window.removeEventListener("pointermove", move);
+                window.removeEventListener("pointerup", up);
+                window.removeEventListener("pointercancel", cancel);
+                if (raf) cancelAnimationFrame(raf);
+                raf = 0;
+                clearTarget();
+                srcEls.forEach((el) => el.classList.remove("pv-src"));
+                zoneEls.forEach((el) => el.classList.remove("pv-zone-ok"));
+                srcEls = [];
+                zoneEls = [];
+                if (ghost) ghost.style.display = "none";
+                document.body.classList.remove("pv-dragging");
+                document.body.style.userSelect = "";
+                dragCleanupRef.current = null;
+            };
+
+            const move = (ev) => {
+                lastX = ev.clientX;
+                lastY = ev.clientY;
+                if (!active) {
+                    if (Math.abs(lastX - startX) + Math.abs(lastY - startY) < DRAG_THRESHOLD) return;
+                    begin();
+                }
+                ev.preventDefault();
+                if (!raf) raf = requestAnimationFrame(frame);
+            };
+
+            const up = (ev) => {
+                const moved = active;
+                const t = moved ? hit(ev.clientX, ev.clientY) : null;
+                cleanup();
+                if (!moved || !t) return;
+                if (t.area === area && t.index === index) return; // dropped on itself
+                moveTo(area, index, t.area, t.index);
+            };
+
+            const cancel = () => cleanup();
+
+            window.addEventListener("pointermove", move, { passive: false });
+            window.addEventListener("pointerup", up);
+            window.addEventListener("pointercancel", cancel);
+            dragCleanupRef.current = cleanup;
+        },
+        [moveTo]
+    );
+
+    // remove window listeners if the component goes away in the middle of a drag
+    useEffect(() => () => {
+        if (dragCleanupRef.current) dragCleanupRef.current();
+    }, []);
+
+    /* attributes + (static) style for anything that can be dragged / dropped on */
+    const dragProps = (area, idx, label) => ({
+        attrs: {
+            "data-drag-area": area,
+            "data-drag-index": idx,
+            title: "Drag to change position",
+            onPointerDown: (e) => startDrag(e, area, idx, label),
+        },
+        style: { cursor: "grab", touchAction: "none", userSelect: "none" },
+    });
 
     useEffect(() => {
         if (isOpen) {
@@ -1086,6 +1290,7 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, tabKey, dateFr
             setPopover(null);
             setFieldMenu(null);
             setRowLimit(ROW_STEP);
+            setSidebarHover(false);
         } else {
             // release the data when the modal is closed
             setRecords([]);
@@ -1130,7 +1335,8 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, tabKey, dateFr
         return () => {
             cancelled = true;
         };
-    }, [isOpen, factory, orderType, finishMode, dateFrom, dateTo, monthsKey, axiosSecure]);
+        // refreshKey changes when the Refresh button is clicked -> the data is loaded again
+    }, [isOpen, factory, orderType, finishMode, dateFrom, dateTo, monthsKey, axiosSecure, refreshKey]);
 
     /* ---------- value filters (apply to the whole pivot) ---------- */
     const activeFilters = useMemo(
@@ -1269,55 +1475,235 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, tabKey, dateFr
 
     const openFilterFor = (field, el) => setPopover({ kind: "filter", id: field, anchor: anchorOf(el) });
 
-    /* ---------- export (always exports ALL rows and columns) ---------- */
+    const handleRefresh = () => {
+        if (loading) return;
+        setRowLimit(ROW_STEP);
+        setRefreshKey((k) => k + 1);
+    };
+
+    /* ---------- export (always exports ALL rows and columns, styled like the main table) ---------- */
     const handleExport = async () => {
-        if (!pivot) return;
-        const showCellsX = pivot.colFields.length > 0 && pivot.values.length > 0;
-        const labelColsX = Math.max(1, pivot.rowFields.length);
+        if (!pivot || exporting) return;
+        setExporting(true);
+        try {
+            const rowF = pivot.rowFields;
+            const vals = pivot.values;
+            const nv = vals.length;
+            const showCellsX = pivot.colFields.length > 0 && nv > 0;
+            const labelColsX = Math.max(1, rowF.length);
+            const colBlocks = showCellsX ? pivot.colList.length : 0;
+            const totalCols = labelColsX + colBlocks * nv + nv;
+            const headRows = showCellsX ? 2 : 1;
+            const H1 = 4; // first header row (rows 1-3 = title, info, spacer)
+            const firstData = H1 + headRows;
 
-        const wb = new ExcelJS.Workbook();
-        const ws = wb.addWorksheet("Factory Pivot");
+            const GREEN = "FF1E6B3A";
+            const NAVY = "FF0C4A6E";
+            const BAND = "FFF2F7F4";
+            const TOTAL_BG = "FFE0F2FE";
+            const GRAND_BG = "FFDCEFD9";
+            const thin = { style: "thin", color: { argb: "FFB9C2C7" } };
+            const border = { top: thin, left: thin, bottom: thin, right: thin };
+            const fillOf = (argb) => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
+            const centerAl = { vertical: "middle", horizontal: "center", wrapText: true };
 
-        const head = [...pivot.rowFields.map((f) => FIELD_LABEL[f] || f)];
-        if (!pivot.rowFields.length) head.push("");
-        if (showCellsX) {
-            pivot.colList.forEach((t) => pivot.values.forEach((v) => head.push(`${t.join(" | ")} - ${valueLabel(v)}`)));
-        }
-        pivot.values.forEach((v) => head.push(`Total - ${valueLabel(v)}`));
-        const hr = ws.addRow(head);
-        hr.font = { bold: true };
+            const wb = new ExcelJS.Workbook();
+            wb.creator = "SM Sourcing ERP";
+            wb.created = new Date();
+            const ws = wb.addWorksheet("Factory Pivot", {
+                views: [{ state: "frozen", xSplit: rowF.length ? labelColsX : 0, ySplit: firstData - 1, showGridLines: false }],
+                pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 },
+            });
+            ws.pageSetup.printTitlesRow = `${H1}:${firstData - 1}`;
 
-        pivot.rowList.forEach((entry) => {
-            const row = pivot.rowFields.length ? [...entry.tuple] : ["All"];
-            if (showCellsX) {
-                pivot.colKeys.forEach((ck) =>
-                    pivot.values.forEach((v, i) => row.push(finalize(entry.cells.get(ck)?.[i], v.agg)))
-                );
+            /* column widths: label columns follow the longest text, value columns are fixed */
+            for (let c = 1; c <= totalCols; c++) {
+                if (c <= labelColsX) {
+                    let w = rowF.length ? String(FIELD_LABEL[rowF[c - 1]] || "").length + 4 : 12;
+                    for (let i = 0; i < pivot.rowList.length; i++) {
+                        const t = rowF.length ? String(pivot.rowList[i].tuple[c - 1] ?? "") : "All";
+                        if (t.length + 3 > w) w = t.length + 3;
+                    }
+                    ws.getColumn(c).width = Math.min(Math.max(w, 14), 42);
+                } else {
+                    ws.getColumn(c).width = 19;
+                }
             }
-            pivot.values.forEach((v, i) => row.push(finalize(entry.total[i], v.agg)));
-            ws.addRow(row);
-        });
 
-        const gt = ["GRAND TOTAL"];
-        for (let i = 1; i < labelColsX; i++) gt.push("");
-        if (showCellsX) {
-            pivot.colKeys.forEach((ck) =>
-                pivot.values.forEach((v, i) => gt.push(finalize(pivot.colTotals.get(ck)?.[i], v.agg)))
-            );
+            /* title banner */
+            const span = Math.max(totalCols, 2);
+            ws.mergeCells(1, 1, 1, span);
+            const t = ws.getCell(1, 1);
+            t.value = `Pivot Analysis: ${factory}${orderType ? ` (${prettyLabel(orderType)})` : ""}`;
+            t.font = { bold: true, size: 16, color: { argb: "FFFFFFFF" } };
+            t.fill = fillOf(GREEN);
+            t.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
+            ws.getRow(1).height = 32;
+
+            /* info line */
+            const periodTxt =
+                dateFrom || dateTo
+                    ? `${dateFrom ? fmtYmd(dateFrom) : "Start"} to ${dateTo ? fmtYmd(dateTo) : "End"}`
+                    : "";
+            const filterTxt = activeFilters
+                .map(([f, arr]) => `${FIELD_LABEL[f]}: ${arr.length === 1 ? arr[0] : `${arr.length} selected`}`)
+                .join("; ");
+            const info = [
+                `Generated: ${new Date().toLocaleString("en-GB")}`,
+                `Rows: ${pivot.rowList.length}`,
+                `Records: ${filteredRecords.length} of ${records.length}`,
+                periodTxt && `Period (challan date): ${periodTxt}`,
+                monthsKey && `Months: ${monthsKey.split(",").join(", ")}`,
+                filterTxt && `Filters: ${filterTxt}`,
+            ].filter(Boolean);
+            ws.mergeCells(2, 1, 2, span);
+            const s = ws.getCell(2, 1);
+            s.value = info.join("   |   ");
+            s.font = { italic: true, size: 10, color: { argb: "FF374151" } };
+            s.fill = fillOf("FFF1F5F9");
+            s.alignment = { vertical: "middle", horizontal: "left", wrapText: true, indent: 1 };
+            ws.getRow(2).height = 30;
+            ws.getRow(3).height = 6;
+
+            /* header cells */
+            const head = (r, c, text, bg) => {
+                const cell = ws.getCell(r, c);
+                cell.value = text;
+                cell.font = { bold: true, size: 11, color: { argb: "FFFFFFFF" } };
+                cell.fill = fillOf(bg);
+                cell.alignment = centerAl;
+                cell.border = border;
+            };
+
+            // row label headers
+            for (let c = 1; c <= labelColsX; c++) {
+                head(H1, c, rowF.length ? FIELD_LABEL[rowF[c - 1]] || rowF[c - 1] : "Row", GREEN);
+                if (showCellsX) {
+                    head(H1 + 1, c, "", GREEN);
+                    ws.mergeCells(H1, c, H1 + 1, c);
+                }
+            }
+            // column field groups
+            let cc = labelColsX + 1;
+            if (showCellsX) {
+                pivot.colList.forEach((tuple) => {
+                    for (let k = 0; k < nv; k++) {
+                        head(H1, cc + k, k === 0 ? tuple.join(" | ") : "", GREEN);
+                        head(H1 + 1, cc + k, valueLabel(vals[k]), "FF2E8B57");
+                    }
+                    if (nv > 1) ws.mergeCells(H1, cc, H1, cc + nv - 1);
+                    cc += nv;
+                });
+            }
+            // totals group
+            const totalStart = cc;
+            for (let k = 0; k < nv; k++) {
+                if (showCellsX) {
+                    head(H1, totalStart + k, k === 0 ? "Total" : "", NAVY);
+                    head(H1 + 1, totalStart + k, valueLabel(vals[k]), "FF0369A1");
+                } else {
+                    head(H1, totalStart + k, valueLabel(vals[k]), NAVY);
+                }
+            }
+            if (showCellsX && nv > 1) ws.mergeCells(H1, totalStart, H1, totalStart + nv - 1);
+            for (let r = H1; r < firstData; r++) ws.getRow(r).height = 34;
+
+            /* number format per value column */
+            const fmtOf = (v) =>
+                v.agg === "count" ? "#,##0" : v.field === "processLoss" ? '#,##0.00"%"' : "#,##0.00;[Red]-#,##0.00;0.00";
+
+            const dataCell = (cell, v, value, bg, bold) => {
+                cell.value = value === null || value === undefined ? null : value;
+                cell.numFmt = fmtOf(v);
+                cell.font = { bold: !!bold, size: 11 };
+                cell.alignment = { vertical: "middle", horizontal: "right" };
+                cell.border = border;
+                cell.fill = fillOf(bg);
+            };
+
+            /* body */
+            pivot.rowList.forEach((entry, ri) => {
+                const r = firstData + ri;
+                const bg = ri % 2 === 1 ? BAND : "FFFFFFFF";
+                // label cells (styled everywhere, merged where the pivot merges them)
+                for (let l = 0; l < labelColsX; l++) {
+                    const cell = ws.getCell(r, l + 1);
+                    cell.border = border;
+                    cell.fill = fillOf("FFFFFFFF");
+                    cell.font = { bold: true, size: 11 };
+                    cell.alignment = { vertical: "middle", horizontal: "left", wrapText: true, indent: 1 };
+                    if (!rowF.length) {
+                        cell.value = "All";
+                    } else {
+                        const sp = pivot.rowSpans[ri][l];
+                        if (sp > 0) {
+                            cell.value = entry.tuple[l];
+                            if (sp > 1) ws.mergeCells(r, l + 1, r + sp - 1, l + 1);
+                        }
+                    }
+                }
+                let c = labelColsX + 1;
+                if (showCellsX) {
+                    pivot.colKeys.forEach((ck) => {
+                        vals.forEach((v, vi) => {
+                            dataCell(ws.getCell(r, c), v, finalize(entry.cells.get(ck)?.[vi], v.agg), bg, false);
+                            c += 1;
+                        });
+                    });
+                }
+                vals.forEach((v, vi) => {
+                    dataCell(ws.getCell(r, c), v, finalize(entry.total[vi], v.agg), TOTAL_BG, true);
+                    c += 1;
+                });
+                ws.getRow(r).height = 20;
+            });
+
+            /* grand total */
+            if (pivot.rowList.length && nv) {
+                const r = firstData + pivot.rowList.length;
+                const medium = { style: "medium", color: { argb: "FF16A34A" } };
+                for (let l = 1; l <= labelColsX; l++) {
+                    const cell = ws.getCell(r, l);
+                    cell.fill = fillOf(GRAND_BG);
+                    cell.border = { top: medium, left: thin, bottom: medium, right: thin };
+                    cell.font = { bold: true, size: 12 };
+                    cell.alignment = { vertical: "middle", horizontal: "center" };
+                }
+                ws.getCell(r, 1).value = "GRAND TOTAL";
+                if (labelColsX > 1) ws.mergeCells(r, 1, r, labelColsX);
+                let c = labelColsX + 1;
+                const gt = (v, value, bg) => {
+                    const cell = ws.getCell(r, c);
+                    dataCell(cell, v, value, bg, true);
+                    cell.border = { top: medium, left: thin, bottom: medium, right: thin };
+                    cell.font = { bold: true, size: 12 };
+                    c += 1;
+                };
+                if (showCellsX) {
+                    pivot.colKeys.forEach((ck) =>
+                        vals.forEach((v, vi) => gt(v, finalize(pivot.colTotals.get(ck)?.[vi], v.agg), GRAND_BG))
+                    );
+                }
+                vals.forEach((v, vi) => gt(v, finalize(pivot.grand[vi], v.agg), "FFBBE5C4"));
+                ws.getRow(r).height = 24;
+            }
+
+            const buf = await wb.xlsx.writeBuffer();
+            const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `${factory}_Pivot_${new Date().toISOString().slice(0, 10)}.xlsx`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+        } catch (e) {
+            console.error("Pivot export failed", e);
+            alert("Excel export failed");
+        } finally {
+            setExporting(false);
         }
-        pivot.values.forEach((v, i) => gt.push(finalize(pivot.grand[i], v.agg)));
-        ws.addRow(gt).font = { bold: true };
-
-        const buf = await wb.xlsx.writeBuffer();
-        const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = `${factory}_Pivot_${new Date().toISOString().slice(0, 10)}.xlsx`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
     };
 
     if (!isOpen || !pivot) return null;
@@ -1331,6 +1717,10 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, tabKey, dateFr
     const colsTrimmed = showCells && pivot.colKeys.length > MAX_RENDER_COLS;
     const renderColList = colsTrimmed ? pivot.colList.slice(0, MAX_RENDER_COLS) : pivot.colList;
     const renderColKeys = colsTrimmed ? pivot.colKeys.slice(0, MAX_RENDER_COLS) : pivot.colKeys;
+
+    /* sidebar: when unpinned it is a thin strip that opens as an overlay on hover
+       (it also stays open while one of its popups is open) */
+    const sidebarOpen = sidebarPinned || sidebarHover || !!popover || !!fieldMenu;
 
     const modalStyle = {
         position: "fixed",
@@ -1346,10 +1736,43 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, tabKey, dateFr
         ? { background: "#fff", width: "100%", height: "100%", display: "flex", flexDirection: "column", overflow: "hidden", borderRadius: 0 }
         : { background: "#fff", width: "95%", maxWidth: 1300, height: "90%", borderRadius: 12, display: "flex", flexDirection: "column", overflow: "hidden" };
 
-    const th = { border: "1px solid #e5e7eb", padding: 8, background: "#f3f4f6", textAlign: "center", fontSize: 12 };
-    const thTotal = { ...th, background: "#e0f2fe" };
-    const td = { border: "1px solid #e5e7eb", padding: 8, textAlign: "right", fontVariantNumeric: "tabular-nums" };
-    const tdGt = { border: "2px solid #e5e7eb", padding: 10, textAlign: "right", fontWeight: "bold", fontVariantNumeric: "tabular-nums", fontSize: 13, background: "#E8F5E9" };
+    /* ---- table styles (border-collapse: separate so sticky cells keep their borders) ---- */
+    const BC = "#e5e7eb";
+    const th = {
+        borderRight: `1px solid ${BC}`,
+        borderBottom: `1px solid ${BC}`,
+        padding: "0 10px",
+        background: "#1E6B3A",
+        color: "#ffffff",
+        textAlign: "center",
+        fontSize: 12,
+        fontWeight: 700,
+        position: "sticky",
+        top: 0,
+        zIndex: 10,
+        height: HEAD_H,
+        boxSizing: "border-box",
+        whiteSpace: "nowrap",
+    };
+    const thTotal = { ...th, background: "#0C4A6E" };
+    const th2 = { ...th, top: HEAD_H, fontSize: 11, background: "#2E8B57" }; // second header row sticks right under the first one
+    const th2Total = { ...th2, background: "#0369A1" };
+    const td = { borderRight: `1px solid ${BC}`, borderBottom: `1px solid ${BC}`, padding: 8, textAlign: "right", fontVariantNumeric: "tabular-nums" };
+    const tdLabel = { borderRight: `1px solid ${BC}`, borderBottom: `1px solid ${BC}`, padding: 8, verticalAlign: "top", background: "#fff" };
+    const tdGt = {
+        borderRight: `1px solid ${BC}`,
+        borderTop: "2px solid #16A34A",
+        borderBottom: `1px solid ${BC}`,
+        padding: 10,
+        textAlign: "right",
+        fontWeight: "bold",
+        fontVariantNumeric: "tabular-nums",
+        fontSize: 13,
+        background: "#E8F5E9",
+        position: "sticky",
+        bottom: 0,
+        zIndex: 9,
+    };
     const miniBtn = { fontSize: 10, border: "1px solid #93C5FD", background: "#fff", borderRadius: 4, padding: "1px 5px", cursor: "pointer" };
     const arrowBtn = { background: "none", border: "none", cursor: "pointer", fontSize: 11, padding: "0 2px", color: "#374151" };
 
@@ -1386,12 +1809,44 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, tabKey, dateFr
                 .pv-mini.pv-on { background:#16A34A; color:#fff; border-color:#15803D; }
                 .pv-mini.pv-filt { background:#FACC15; border-color:#EAB308; color:#1F2937; }
                 .pv-chip { background:#e0f2fe; padding:4px 6px; border-radius:4px; margin-bottom:4px; font-size:11px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; }
+                .pv-grip { cursor:grab; color:#6B7280; font-size:14px; line-height:1; padding:0 4px 0 0; user-select:none; touch-action:none; }
+                .pv-grip:hover { color:#1D4ED8; }
+                .pv-bar { display:flex; gap:10px; padding:8px 12px; background:#fff; border-bottom:1px solid #e5e7eb; flex-shrink:0; flex-wrap:wrap; }
+                .pv-zone { flex:1 1 220px; min-height:38px; border:2px dashed #b9c2c7; border-radius:8px; padding:4px 8px; display:flex; flex-wrap:wrap; align-items:center; gap:6px; background:#f9fafb; box-sizing:border-box; }
+                .pv-zone-title { font-size:10px; font-weight:700; text-transform:uppercase; color:#6B7280; margin-right:4px; }
+                .pv-zone-empty { font-size:11px; color:#9CA3AF; }
+                .pv-zchip { display:inline-flex; align-items:center; gap:4px; background:#1E6B3A; color:#fff; font-size:12px; font-weight:600; padding:4px 6px 4px 8px; border-radius:6px; white-space:nowrap; }
+                .pv-zchip.pv-zval { background:#0C4A6E; }
+                .pv-zchip button { border:none; background:none; color:#fff; cursor:pointer; font-weight:700; padding:0 2px; opacity:.8; }
+                .pv-zchip button:hover { opacity:1; }
                 .pv-fchip { display:inline-flex; align-items:center; gap:6px; background:#FEF9C3; border:1px solid #EAB308; border-radius:999px; padding:3px 6px 3px 10px; font-size:12px; cursor:pointer; }
                 .pv-fchip button { border:none; background:none; cursor:pointer; color:#B91C1C; font-weight:700; padding:0 2px; }
+                .pv-side-wrap { position:relative; flex-shrink:0; transition:width .18s ease; }
+                .pv-side { background:#fff; border-right:1px solid #e5e7eb; overflow-y:auto; padding:12px; box-sizing:border-box; height:100%; }
+                .pv-side.pv-float { position:absolute; left:0; top:0; bottom:0; z-index:30; box-shadow:6px 0 20px rgba(15,23,42,.22); }
+                .pv-strip { height:100%; background:#f9fafb; border-right:1px solid #e5e7eb; display:flex; flex-direction:column; align-items:center; padding-top:10px; gap:12px; cursor:pointer; box-sizing:border-box; }
+                .pv-strip-text { writing-mode:vertical-rl; transform:rotate(180deg); font-size:12px; font-weight:700; letter-spacing:1px; text-transform:uppercase; color:#6B7280; }
+                .pv-pin { display:inline-flex; align-items:center; justify-content:center; width:26px; height:26px; border:1px solid #b9c2c7; background:#fff; border-radius:6px; cursor:pointer; color:#374151; padding:0; }
+                .pv-pin:hover { background:#E8F5E9; }
+                .pv-pin.pv-pinned { background:#16A34A; border-color:#15803D; color:#fff; }
+                .pv-ghost { position:fixed; left:0; top:0; z-index:4000; pointer-events:none; display:none; will-change:transform; background:#1E6B3A; color:#fff; font-size:12px; font-weight:700; padding:5px 12px; border-radius:6px; box-shadow:0 8px 20px rgba(15,23,42,.35); white-space:nowrap; opacity:.92; }
+
+                /* drag feedback - these classes are added / removed directly on the DOM while dragging (no React re-render) */
+                body.pv-dragging, body.pv-dragging * { cursor:grabbing !important; }
+                .pv-src { opacity:.4 !important; }
+                .pv-drop-before { box-shadow: inset 4px 0 0 #FACC15 !important; }
+                .pv-drop-after { box-shadow: inset -4px 0 0 #FACC15 !important; }
+                .pv-chip.pv-drop-before { box-shadow: inset 0 3px 0 #FACC15 !important; }
+                .pv-chip.pv-drop-after { box-shadow: inset 0 -3px 0 #FACC15 !important; }
+                .pv-zone-ok { border-color:#16A34A !important; }
+                .pv-zone-over { background:#FEF9C3 !important; border-color:#EAB308 !important; }
+
+                @keyframes pv-spin { to { transform: rotate(360deg); } }
+                .pv-spin { display:inline-block; animation: pv-spin .8s linear infinite; }
             `}</style>
 
             <div style={innerStyle}>
-                <div style={{ padding: 16, background: HEADER_BG, color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div style={{ padding: 16, background: HEADER_BG, color: "#fff", display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0 }}>
                     <h3 style={{ margin: 0 }}>
                         Pivot Analysis: {factory}
                         {orderType ? ` (${prettyLabel(orderType)})` : ""}
@@ -1408,8 +1863,13 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, tabKey, dateFr
                     </div>
                 </div>
 
-                <div style={{ padding: 12, background: "#f9fafb", borderBottom: "1px solid #e5e7eb", display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-                    <button onClick={handleExport} className="ps-btn ps-btn-ok">Export Excel</button>
+                <div style={{ padding: 12, background: "#f9fafb", borderBottom: "1px solid #e5e7eb", display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap", flexShrink: 0 }}>
+                    <button onClick={handleExport} className="ps-btn ps-btn-ok" disabled={exporting || loading || !totalRows}>
+                        {exporting ? "Exporting..." : "Export Excel"}
+                    </button>
+                    <button onClick={handleRefresh} className="ps-btn ps-btn-light" disabled={loading} title="Load the data again from the server">
+                        <span className={loading ? "pv-spin" : undefined}>⟳</span> {loading ? "Refreshing..." : "Refresh"}
+                    </button>
                     <button onClick={resetLayout} className="ps-btn ps-btn-light" title="Back to the default stock view, no filters">Reset</button>
                     <button onClick={showRequirementView} className="ps-btn ps-btn-light" title="Finish required, additional, process loss and yarn required per buyer">Requirement view</button>
                     <span style={{ fontSize: 12, color: "#666" }}>
@@ -1422,310 +1882,428 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, tabKey, dateFr
                         )}
                     </span>
                     <span style={{ fontSize: 11, color: "#9CA3AF", marginLeft: "auto" }}>
-                        {STOCK_VIEW[orderType] ? "Stock view (delivery - return - received). " : finishMode ? "Finish fabric stock view. " : ""}Tick a field, use R / C / V, or click a field name for more options. Use the funnel to pick values.
+                        {STOCK_VIEW[orderType] ? "Stock view (delivery - return - received). " : finishMode ? "Finish fabric stock view. " : ""}Drag any header or chip to any position (also from Rows to Columns). Tick a field, use R / C / V, or click a field name for more options.
                     </span>
                 </div>
 
-                <div style={{ flex: 1, display: "flex", overflow: "hidden" }}>
-                    {/* LEFT PANEL */}
-                    <div style={{ width: 340, borderRight: "1px solid #e5e7eb", overflowY: "auto", padding: 12, background: "#fff", flexShrink: 0 }}>
-                        <h4 style={{ margin: "0 0 8px", fontSize: 13, fontWeight: "bold", textTransform: "uppercase", color: "#666" }}>Fields</h4>
-                        <input
-                            className="ps-search"
-                            placeholder="Search fields..."
-                            value={fieldSearch}
-                            onChange={(e) => setFieldSearch(e.target.value)}
-                            style={{ marginBottom: 10 }}
-                        />
-
-                        {Object.entries(grouped).map(([group, fields]) => (
-                            <div key={group} style={{ marginBottom: 12 }}>
-                                <div style={{ fontSize: 11, fontWeight: "bold", color: "#999", marginBottom: 4 }}>{group}</div>
-                                {fields.map((f) => {
-                                    const used = inUse(f.key);
-                                    const isMeasure = f.type === "measure";
-                                    const fsel = valueFilters[f.key];
-                                    const filtered = Array.isArray(fsel) && fsel.length > 0;
+                {/* DRAG BAR: every field of the pivot as a chip. Drag a chip onto another chip or into any box. */}
+                <div className="pv-bar">
+                    {AREA_LIST.map((area) => {
+                        const items = config[area];
+                        return (
+                            <div key={area} className="pv-zone" data-drop-zone={area}>
+                                <span className="pv-zone-title">{AREA_TITLES[area]}</span>
+                                {!items.length && <span className="pv-zone-empty">Drop here</span>}
+                                {items.map((item, idx) => {
+                                    const isVal = area === "values";
+                                    const key = isVal ? item.field : item;
+                                    const uid = isVal ? item.uid : null;
+                                    const label = isVal ? valueLabel(item) : FIELD_LABEL[key] || key;
+                                    const dp = dragProps(area, idx, label);
                                     return (
-                                        <div key={f.key} className={`pv-field${used ? " pv-used" : ""}`}>
-                                            <input
-                                                type="checkbox"
-                                                checked={used}
-                                                onChange={() => toggleUse(f)}
-                                                title={isMeasure ? "Tick to add to Values" : "Tick to add to Rows"}
-                                                style={{ cursor: "pointer", flexShrink: 0 }}
-                                            />
-                                            <button
-                                                type="button"
-                                                className="pv-name"
-                                                title="Click for options"
-                                                onClick={(e) => setFieldMenu({ key: f.key, anchor: anchorOf(e.currentTarget) })}
-                                            >
-                                                {f.label}
-                                            </button>
-                                            <div style={{ display: "flex", gap: 3, alignItems: "center", flexShrink: 0 }}>
-                                                {isMeasure ? (
-                                                    <button
-                                                        type="button"
-                                                        className={`pv-mini${valueCountOf(f.key) ? " pv-on" : ""}`}
-                                                        title="Add to Values"
-                                                        onClick={() => addValue(f.key)}
-                                                    >
-                                                        V{valueCountOf(f.key) > 1 ? ` ${valueCountOf(f.key)}` : ""}
-                                                    </button>
-                                                ) : (
-                                                    <>
-                                                        <button
-                                                            type="button"
-                                                            className={`pv-mini${inRows(f.key) ? " pv-on" : ""}`}
-                                                            title={inRows(f.key) ? "In Rows - click to remove" : "Add to Rows"}
-                                                            onClick={() => toggleArea(f.key, "rows")}
-                                                        >
-                                                            R
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className={`pv-mini${inColumns(f.key) ? " pv-on" : ""}`}
-                                                            title={inColumns(f.key) ? "In Columns - click to remove" : "Add to Columns"}
-                                                            onClick={() => toggleArea(f.key, "columns")}
-                                                        >
-                                                            C
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className={`pv-mini${filtered ? " pv-filt" : ""}`}
-                                                            title="Choose values (search + checkboxes)"
-                                                            onClick={(e) => openFilterFor(f.key, e.currentTarget)}
-                                                        >
-                                                            <FunnelIcon />
-                                                            {filtered ? <span style={{ marginLeft: 3 }}>{fsel.length}</span> : null}
-                                                        </button>
-                                                    </>
-                                                )}
-                                            </div>
-                                        </div>
+                                        <span
+                                            key={uid || key}
+                                            className={`pv-zchip${isVal ? " pv-zval" : ""}`}
+                                            {...dp.attrs}
+                                            style={dp.style}
+                                        >
+                                            <span style={{ opacity: 0.7 }}>⠿</span>
+                                            {label}
+                                            <button type="button" title="Remove" onClick={() => removeField(area, uid || key)}>×</button>
+                                        </span>
                                     );
                                 })}
                             </div>
-                        ))}
-                        {!visibleFields.length && <div style={{ fontSize: 12, color: "#9CA3AF" }}>No fields match</div>}
+                        );
+                    })}
+                </div>
 
-                        <div style={{ marginTop: 20, borderTop: "1px solid #eee", paddingTop: 12 }}>
-                            <h4 style={{ margin: "0 0 10px", fontSize: 13, fontWeight: "bold", textTransform: "uppercase", color: "#666" }}>Layout</h4>
-                            {AREA_LIST.map((area) => {
-                                const items = config[area];
-                                return (
-                                    <div key={area} style={{ minHeight: 48, border: "1px dashed #ccc", borderRadius: 6, padding: 8, marginBottom: 8, background: "#fff" }}>
-                                        <div style={{ fontSize: 10, fontWeight: "bold", color: "#999", marginBottom: 6, textTransform: "uppercase" }}>
-                                            {AREA_TITLES[area]}
-                                        </div>
-                                        {!items.length && <div style={{ fontSize: 11, color: "#9CA3AF" }}>Empty</div>}
-                                        {items.map((item, idx) => {
-                                            const isVal = area === "values";
-                                            const key = isVal ? item.field : item;
-                                            const uid = isVal ? item.uid : null;
-                                            const label = (isVal && item.title) || FIELD_LABEL[key] || key;
+                <div style={{ flex: 1, display: "flex", overflow: "hidden", minHeight: 0 }}>
+                    {/* LEFT PANEL (pin / unpin) */}
+                    <div
+                        className="pv-side-wrap"
+                        style={{ width: sidebarPinned ? SIDEBAR_W : STRIP_W }}
+                        onMouseEnter={() => !sidebarPinned && setSidebarHover(true)}
+                        onMouseLeave={() => setSidebarHover(false)}
+                    >
+                        {!sidebarOpen ? (
+                            <div className="pv-strip" title="Hover to open the fields panel" onClick={() => setSidebarHover(true)}>
+                                <button
+                                    type="button"
+                                    className="pv-pin"
+                                    title="Pin sidebar"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        setSidebarPinned(true);
+                                    }}
+                                >
+                                    <PinIcon pinned={false} />
+                                </button>
+                                <span className="pv-strip-text">Fields &amp; Layout</span>
+                            </div>
+                        ) : (
+                            <div className={`pv-side${sidebarPinned ? "" : " pv-float"}`} style={{ width: SIDEBAR_W }}>
+                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", margin: "0 0 8px" }}>
+                                    <h4 style={{ margin: 0, fontSize: 13, fontWeight: "bold", textTransform: "uppercase", color: "#666" }}>Fields</h4>
+                                    <button
+                                        type="button"
+                                        className={`pv-pin${sidebarPinned ? " pv-pinned" : ""}`}
+                                        title={sidebarPinned ? "Unpin sidebar (auto-hide)" : "Pin sidebar"}
+                                        onClick={() => {
+                                            setSidebarPinned((p) => !p);
+                                            setSidebarHover(false);
+                                        }}
+                                    >
+                                        <PinIcon pinned={sidebarPinned} />
+                                    </button>
+                                </div>
+                                <input
+                                    className="ps-search"
+                                    placeholder="Search fields..."
+                                    value={fieldSearch}
+                                    onChange={(e) => setFieldSearch(e.target.value)}
+                                    style={{ marginBottom: 10 }}
+                                />
 
+                                {Object.entries(grouped).map(([group, fields]) => (
+                                    <div key={group} style={{ marginBottom: 12 }}>
+                                        <div style={{ fontSize: 11, fontWeight: "bold", color: "#999", marginBottom: 4 }}>{group}</div>
+                                        {fields.map((f) => {
+                                            const used = inUse(f.key);
+                                            const isMeasure = f.type === "measure";
+                                            const fsel = valueFilters[f.key];
+                                            const filtered = Array.isArray(fsel) && fsel.length > 0;
                                             return (
-                                                <div key={uid || key} className="pv-chip">
-                                                    <span style={{ fontWeight: 600 }}>{label}</span>
-                                                    <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
-                                                        {isVal && (
+                                                <div key={f.key} className={`pv-field${used ? " pv-used" : ""}`}>
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={used}
+                                                        onChange={() => toggleUse(f)}
+                                                        title={isMeasure ? "Tick to add to Values" : "Tick to add to Rows"}
+                                                        style={{ cursor: "pointer", flexShrink: 0 }}
+                                                    />
+                                                    <button
+                                                        type="button"
+                                                        className="pv-name"
+                                                        title="Click for options"
+                                                        onClick={(e) => setFieldMenu({ key: f.key, anchor: anchorOf(e.currentTarget) })}
+                                                    >
+                                                        {f.label}
+                                                    </button>
+                                                    <div style={{ display: "flex", gap: 3, alignItems: "center", flexShrink: 0 }}>
+                                                        {isMeasure ? (
+                                                            <button
+                                                                type="button"
+                                                                className={`pv-mini${valueCountOf(f.key) ? " pv-on" : ""}`}
+                                                                title="Add to Values"
+                                                                onClick={() => addValue(f.key)}
+                                                            >
+                                                                V{valueCountOf(f.key) > 1 ? ` ${valueCountOf(f.key)}` : ""}
+                                                            </button>
+                                                        ) : (
                                                             <>
-                                                                <select value={item.agg} onChange={(e) => setAgg(uid, e.target.value)} style={{ fontSize: 10, border: "none", background: "transparent" }}>
-                                                                    {MEASURE_AGGS.map((a) => <option key={a} value={a}>{AGG_LABELS[a]}</option>)}
-                                                                </select>
                                                                 <button
                                                                     type="button"
-                                                                    style={{ ...miniBtn, ...(item.types?.length ? { background: "#FACC15", borderColor: "#EAB308" } : {}) }}
-                                                                    title="Choose delivery types"
-                                                                    onClick={(e) => setPopover({ kind: "types", id: uid, anchor: anchorOf(e.currentTarget) })}
+                                                                    className={`pv-mini${inRows(f.key) ? " pv-on" : ""}`}
+                                                                    title={inRows(f.key) ? "In Rows - click to remove" : "Add to Rows"}
+                                                                    onClick={() => toggleArea(f.key, "rows")}
                                                                 >
-                                                                    {item.types?.length ? `Types: ${item.types.length}` : "Types: All"} ▾
+                                                                    R
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    className={`pv-mini${inColumns(f.key) ? " pv-on" : ""}`}
+                                                                    title={inColumns(f.key) ? "In Columns - click to remove" : "Add to Columns"}
+                                                                    onClick={() => toggleArea(f.key, "columns")}
+                                                                >
+                                                                    C
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    className={`pv-mini${filtered ? " pv-filt" : ""}`}
+                                                                    title="Choose values (search + checkboxes)"
+                                                                    onClick={(e) => openFilterFor(f.key, e.currentTarget)}
+                                                                >
+                                                                    <FunnelIcon />
+                                                                    {filtered ? <span style={{ marginLeft: 3 }}>{fsel.length}</span> : null}
                                                                 </button>
                                                             </>
                                                         )}
-                                                        <button type="button" style={arrowBtn} title="Move up" disabled={idx === 0} onClick={() => moveItem(area, idx, -1)}>↑</button>
-                                                        <button type="button" style={arrowBtn} title="Move down" disabled={idx === items.length - 1} onClick={() => moveItem(area, idx, 1)}>↓</button>
-                                                        {!isVal && (
-                                                            <button
-                                                                type="button"
-                                                                style={arrowBtn}
-                                                                title={area === "rows" ? "Move to Columns" : "Move to Rows"}
-                                                                onClick={() => flipArea(key, area)}
-                                                            >
-                                                                ⇄
-                                                            </button>
-                                                        )}
-                                                        <button onClick={() => removeField(area, uid || key)} style={{ background: "none", border: "none", color: "#ef4444", cursor: "pointer", fontWeight: "bold" }}>×</button>
                                                     </div>
                                                 </div>
                                             );
                                         })}
                                     </div>
-                                );
-                            })}
-                        </div>
-                    </div>
-
-                    {/* PIVOT TABLE */}
-                    <div style={{ flex: 1, overflow: "auto", padding: 20, background: "#f9fafb" }}>
-                        {activeFilters.length > 0 && (
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginBottom: 12 }}>
-                                <span style={{ fontSize: 11, fontWeight: 700, color: "#6B7280", textTransform: "uppercase" }}>Filters:</span>
-                                {activeFilters.map(([f, arr]) => (
-                                    <span
-                                        key={f}
-                                        className="pv-fchip"
-                                        title={arr.join(", ")}
-                                        onClick={(e) => openFilterFor(f, e.currentTarget)}
-                                    >
-                                        {FIELD_LABEL[f]}: {arr.length === 1 ? arr[0] : `${arr.length} selected`}
-                                        <button
-                                            type="button"
-                                            title="Remove this filter"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                setFilter(f, null);
-                                            }}
-                                        >
-                                            ×
-                                        </button>
-                                    </span>
                                 ))}
-                                <button type="button" className="ps-btn ps-btn-light" style={{ padding: "3px 10px", fontSize: 12 }} onClick={clearAllFilters}>
-                                    Clear all
-                                </button>
+                                {!visibleFields.length && <div style={{ fontSize: 12, color: "#9CA3AF" }}>No fields match</div>}
+
+                                <div style={{ marginTop: 20, borderTop: "1px solid #eee", paddingTop: 12 }}>
+                                    <h4 style={{ margin: "0 0 10px", fontSize: 13, fontWeight: "bold", textTransform: "uppercase", color: "#666" }}>Layout</h4>
+                                    {AREA_LIST.map((area) => {
+                                        const items = config[area];
+                                        return (
+                                            <div
+                                                key={area}
+                                                data-drop-zone={area}
+                                                style={{ minHeight: 48, border: "1px dashed #ccc", borderRadius: 6, padding: 8, marginBottom: 8, background: "#fff" }}
+                                            >
+                                                <div style={{ fontSize: 10, fontWeight: "bold", color: "#999", marginBottom: 6, textTransform: "uppercase" }}>
+                                                    {AREA_TITLES[area]}
+                                                </div>
+                                                {!items.length && <div style={{ fontSize: 11, color: "#9CA3AF" }}>Empty - drop here</div>}
+                                                {items.map((item, idx) => {
+                                                    const isVal = area === "values";
+                                                    const key = isVal ? item.field : item;
+                                                    const uid = isVal ? item.uid : null;
+                                                    const label = (isVal && item.title) || FIELD_LABEL[key] || key;
+                                                    const dp = dragProps(area, idx, isVal ? valueLabel(item) : label);
+
+                                                    return (
+                                                        <div
+                                                            key={uid || key}
+                                                            className="pv-chip"
+                                                            {...dp.attrs}
+                                                            style={{ cursor: "grab", touchAction: "none" }}
+                                                        >
+                                                            <span style={{ display: "inline-flex", alignItems: "center", minWidth: 0 }}>
+                                                                <span className="pv-grip">⠿</span>
+                                                                <span style={{ fontWeight: 600 }}>{label}</span>
+                                                            </span>
+                                                            <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                                                                {isVal && (
+                                                                    <>
+                                                                        <select value={item.agg} onChange={(e) => setAgg(uid, e.target.value)} style={{ fontSize: 10, border: "none", background: "transparent" }}>
+                                                                            {MEASURE_AGGS.map((a) => <option key={a} value={a}>{AGG_LABELS[a]}</option>)}
+                                                                        </select>
+                                                                        <button
+                                                                            type="button"
+                                                                            style={{ ...miniBtn, ...(item.types?.length ? { background: "#FACC15", borderColor: "#EAB308" } : {}) }}
+                                                                            title="Choose delivery types"
+                                                                            onClick={(e) => setPopover({ kind: "types", id: uid, anchor: anchorOf(e.currentTarget) })}
+                                                                        >
+                                                                            {item.types?.length ? `Types: ${item.types.length}` : "Types: All"} ▾
+                                                                        </button>
+                                                                    </>
+                                                                )}
+                                                                <button type="button" style={arrowBtn} title="Move up" disabled={idx === 0} onClick={() => moveItem(area, idx, -1)}>↑</button>
+                                                                <button type="button" style={arrowBtn} title="Move down" disabled={idx === items.length - 1} onClick={() => moveItem(area, idx, 1)}>↓</button>
+                                                                {!isVal && (
+                                                                    <button
+                                                                        type="button"
+                                                                        style={arrowBtn}
+                                                                        title={area === "rows" ? "Move to Columns" : "Move to Rows"}
+                                                                        onClick={() => flipArea(key, area)}
+                                                                    >
+                                                                        ⇄
+                                                                    </button>
+                                                                )}
+                                                                <button onClick={() => removeField(area, uid || key)} style={{ background: "none", border: "none", color: "#ef4444", cursor: "pointer", fontWeight: "bold" }}>×</button>
+                                                            </div>
+                                                        </div>
+                                                    );
+                                                })}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
                             </div>
                         )}
+                    </div>
 
-                        {colsTrimmed && (
-                            <div style={{ marginBottom: 12, padding: "8px 12px", background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: 8, fontSize: 12, color: "#92400E" }}>
-                                Showing the first {MAX_RENDER_COLS} of {pivot.colKeys.length} columns to keep the page fast. Totals are still complete, and Export Excel contains every column.
-                                Tip: put fewer-valued fields in Columns.
+                    {/* PIVOT AREA: its height is fixed to the space left in the modal, so ONLY the table box scrolls */}
+                    <div style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", background: "#f9fafb", overflow: "hidden" }}>
+                        {(activeFilters.length > 0 || colsTrimmed) && (
+                            <div style={{ padding: "12px 20px 0", flexShrink: 0 }}>
+                                {activeFilters.length > 0 && (
+                                    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginBottom: 12 }}>
+                                        <span style={{ fontSize: 11, fontWeight: 700, color: "#6B7280", textTransform: "uppercase" }}>Filters:</span>
+                                        {activeFilters.map(([f, arr]) => (
+                                            <span
+                                                key={f}
+                                                className="pv-fchip"
+                                                title={arr.join(", ")}
+                                                onClick={(e) => openFilterFor(f, e.currentTarget)}
+                                            >
+                                                {FIELD_LABEL[f]}: {arr.length === 1 ? arr[0] : `${arr.length} selected`}
+                                                <button
+                                                    type="button"
+                                                    title="Remove this filter"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        setFilter(f, null);
+                                                    }}
+                                                >
+                                                    ×
+                                                </button>
+                                            </span>
+                                        ))}
+                                        <button type="button" className="ps-btn ps-btn-light" style={{ padding: "3px 10px", fontSize: 12 }} onClick={clearAllFilters}>
+                                            Clear all
+                                        </button>
+                                    </div>
+                                )}
+
+                                {colsTrimmed && (
+                                    <div style={{ marginBottom: 12, padding: "8px 12px", background: "#FFFBEB", border: "1px solid #FDE68A", borderRadius: 8, fontSize: 12, color: "#92400E" }}>
+                                        Showing the first {MAX_RENDER_COLS} of {pivot.colKeys.length} columns to keep the page fast. Totals are still complete, and Export Excel contains every column.
+                                        Tip: put fewer-valued fields in Columns.
+                                    </div>
+                                )}
                             </div>
                         )}
 
                         {loading ? (
-                            <p>Loading data...</p>
+                            <p style={{ padding: 20, margin: 0 }}>Loading data...</p>
                         ) : error ? (
                             <div style={{ textAlign: "center", color: "#ef4444", marginTop: 40 }}>
                                 <p style={{ fontSize: 16 }}>{error}</p>
-                                <p style={{ fontSize: 12, color: "#666" }}>Check backend logs for route registration.</p>
+                                <p style={{ fontSize: 12, color: "#666" }}>Check backend logs for route registration, or press Refresh.</p>
                             </div>
                         ) : (
-                            <table style={{ width: "100%", borderCollapse: "collapse", background: "#fff", boxShadow: "0 1px 3px rgba(0,0,0,0.1)" }}>
-                                <thead>
-                                    <tr>
-                                        {pivot.rowFields.length
-                                            ? pivot.rowFields.map((f) => (
-                                                  <th key={f} rowSpan={showCells ? 2 : 1} style={{ ...th, textAlign: "left", minWidth: 120 }}>
-                                                      {FIELD_LABEL[f]}
-                                                  </th>
-                                              ))
-                                            : <th rowSpan={showCells ? 2 : 1} style={th}></th>}
-                                        {showCells &&
-                                            renderColList.map((tuple, ci) => (
-                                                <th key={ci} colSpan={pivot.values.length} style={th}>{tuple.join(" | ")}</th>
-                                            ))}
-                                        {pivot.values.length > 0 &&
-                                            (showCells ? (
-                                                <th colSpan={pivot.values.length} style={thTotal}>Total</th>
-                                            ) : (
-                                                pivot.values.map((v) => <th key={`h-${v.uid}`} style={thTotal}>{valueLabel(v)}</th>)
-                                            ))}
-                                    </tr>
-                                    {showCells && (
-                                        <tr>
-                                            {renderColKeys.map((ck) =>
-                                                pivot.values.map((v) => (
-                                                    <th key={`${ck}-${v.uid}`} style={{ ...th, fontSize: 11 }}>{valueLabel(v)}</th>
-                                                ))
+                            /* outer box = takes the remaining height, inner box = absolute fill + scroll => header can really stick */
+                            <div style={{ flex: 1, minHeight: 0, position: "relative", margin: "12px 20px 20px" }}>
+                                <div style={{ position: "absolute", inset: 0, overflow: "auto", border: `1px solid ${BC}`, borderRadius: 8, background: "#fff" }}>
+                                    <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, background: "#fff" }}>
+                                        <thead>
+                                            <tr>
+                                                {pivot.rowFields.length
+                                                    ? pivot.rowFields.map((f, fi) => {
+                                                          const dp = dragProps("rows", fi, FIELD_LABEL[f] || f);
+                                                          return (
+                                                              <th
+                                                                  key={f}
+                                                                  rowSpan={showCells ? 2 : 1}
+                                                                  {...dp.attrs}
+                                                                  style={{ ...th, textAlign: "left", minWidth: 120, ...dp.style }}
+                                                              >
+                                                                  <span style={{ opacity: 0.6, marginRight: 6 }}>⠿</span>
+                                                                  {FIELD_LABEL[f]}
+                                                              </th>
+                                                          );
+                                                      })
+                                                    : <th rowSpan={showCells ? 2 : 1} style={th}></th>}
+                                                {showCells &&
+                                                    renderColList.map((tuple, ci) => (
+                                                        <th key={ci} colSpan={pivot.values.length} style={th}>{tuple.join(" | ")}</th>
+                                                    ))}
+                                                {pivot.values.length > 0 &&
+                                                    (showCells ? (
+                                                        <th colSpan={pivot.values.length} style={thTotal}>Total</th>
+                                                    ) : (
+                                                        pivot.values.map((v, vi) => {
+                                                            const dp = dragProps("values", vi, valueLabel(v));
+                                                            return (
+                                                                <th key={`h-${v.uid}`} {...dp.attrs} style={{ ...thTotal, ...dp.style }}>
+                                                                    <span style={{ opacity: 0.6, marginRight: 6 }}>⠿</span>
+                                                                    {valueLabel(v)}
+                                                                </th>
+                                                            );
+                                                        })
+                                                    ))}
+                                            </tr>
+                                            {showCells && (
+                                                <tr>
+                                                    {renderColKeys.map((ck) =>
+                                                        pivot.values.map((v, vi) => {
+                                                            const dp = dragProps("values", vi, valueLabel(v));
+                                                            return (
+                                                                <th key={`${ck}-${v.uid}`} {...dp.attrs} style={{ ...th2, ...dp.style }}>
+                                                                    {valueLabel(v)}
+                                                                </th>
+                                                            );
+                                                        })
+                                                    )}
+                                                    {pivot.values.map((v, vi) => {
+                                                        const dp = dragProps("values", vi, valueLabel(v));
+                                                        return (
+                                                            <th key={`t-${v.uid}`} {...dp.attrs} style={{ ...th2Total, ...dp.style }}>
+                                                                {valueLabel(v)}
+                                                            </th>
+                                                        );
+                                                    })}
+                                                </tr>
                                             )}
-                                            {pivot.values.map((v) => (
-                                                <th key={`t-${v.uid}`} style={{ ...thTotal, fontSize: 11 }}>{valueLabel(v)}</th>
-                                            ))}
-                                        </tr>
-                                    )}
-                                </thead>
+                                        </thead>
 
-                                <tbody>
-                                    {renderRows.map((entry, ri) => (
-                                        <tr key={entry.key}>
-                                            {pivot.rowFields.length
-                                                ? pivot.rowFields.map((f, l) => {
-                                                      const span = pivot.rowSpans[ri][l];
-                                                      if (span === 0) return null;
-                                                      // a merged cell must not reach past the rows that are rendered
-                                                      const visibleSpan = Math.min(span, renderRows.length - ri);
-                                                      return (
-                                                          <td key={f} rowSpan={visibleSpan} style={{ border: "1px solid #e5e7eb", padding: 8, verticalAlign: "top" }}>
-                                                              {entry.tuple[l]}
-                                                          </td>
-                                                      );
-                                                  })
-                                                : <td style={{ border: "1px solid #e5e7eb", padding: 8 }}>All</td>}
-                                            {showCells &&
-                                                renderColKeys.map((ck) =>
-                                                    pivot.values.map((v, vi) => (
-                                                        <td key={`${ck}-${v.uid}`} style={td}>
-                                                            {fmtAgg(finalize(entry.cells.get(ck)?.[vi], v.agg), v.agg, v.field)}
+                                        <tbody>
+                                            {renderRows.map((entry, ri) => (
+                                                <tr key={entry.key}>
+                                                    {pivot.rowFields.length
+                                                        ? pivot.rowFields.map((f, l) => {
+                                                              const span = pivot.rowSpans[ri][l];
+                                                              if (span === 0) return null;
+                                                              // a merged cell must not reach past the rows that are rendered
+                                                              const visibleSpan = Math.min(span, renderRows.length - ri);
+                                                              return (
+                                                                  <td key={f} rowSpan={visibleSpan} style={tdLabel}>
+                                                                      {entry.tuple[l]}
+                                                                  </td>
+                                                              );
+                                                          })
+                                                        : <td style={tdLabel}>All</td>}
+                                                    {showCells &&
+                                                        renderColKeys.map((ck) =>
+                                                            pivot.values.map((v, vi) => (
+                                                                <td key={`${ck}-${v.uid}`} style={td}>
+                                                                    {fmtAgg(finalize(entry.cells.get(ck)?.[vi], v.agg), v.agg, v.field)}
+                                                                </td>
+                                                            ))
+                                                        )}
+                                                    {pivot.values.map((v, vi) => (
+                                                        <td key={`t-${v.uid}`} style={{ ...td, fontWeight: "bold", background: "#f9fafb" }}>
+                                                            {fmtAgg(finalize(entry.total[vi], v.agg), v.agg, v.field)}
                                                         </td>
-                                                    ))
-                                                )}
-                                            {pivot.values.map((v, vi) => (
-                                                <td key={`t-${v.uid}`} style={{ ...td, fontWeight: "bold", background: "#f9fafb" }}>
-                                                    {fmtAgg(finalize(entry.total[vi], v.agg), v.agg, v.field)}
-                                                </td>
+                                                    ))}
+                                                </tr>
                                             ))}
-                                        </tr>
-                                    ))}
 
-                                    {totalRows > renderRows.length && (
-                                        <tr>
-                                            <td
-                                                colSpan={labelCols + (showCells ? renderColKeys.length * pivot.values.length : 0) + pivot.values.length}
-                                                style={{ padding: 12, textAlign: "center", background: "#FFFBEB", color: "#92400E", fontSize: 12 }}
-                                            >
-                                                Showing {renderRows.length} of {totalRows} rows.{" "}
-                                                <button type="button" className="ps-btn ps-btn-light" style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => setRowLimit((n) => n + ROW_STEP)}>
-                                                    Show {Math.min(ROW_STEP, totalRows - renderRows.length)} more
-                                                </button>{" "}
-                                                <button type="button" className="ps-btn ps-btn-light" style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => setRowLimit(totalRows)}>
-                                                    Show all
-                                                </button>
-                                            </td>
-                                        </tr>
-                                    )}
+                                            {totalRows > renderRows.length && (
+                                                <tr>
+                                                    <td
+                                                        colSpan={labelCols + (showCells ? renderColKeys.length * pivot.values.length : 0) + pivot.values.length}
+                                                        style={{ padding: 12, textAlign: "center", background: "#FFFBEB", color: "#92400E", fontSize: 12 }}
+                                                    >
+                                                        Showing {renderRows.length} of {totalRows} rows.{" "}
+                                                        <button type="button" className="ps-btn ps-btn-light" style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => setRowLimit((n) => n + ROW_STEP)}>
+                                                            Show {Math.min(ROW_STEP, totalRows - renderRows.length)} more
+                                                        </button>{" "}
+                                                        <button type="button" className="ps-btn ps-btn-light" style={{ padding: "3px 10px", fontSize: 12 }} onClick={() => setRowLimit(totalRows)}>
+                                                            Show all
+                                                        </button>
+                                                    </td>
+                                                </tr>
+                                            )}
 
-                                    {totalRows > 0 && pivot.values.length > 0 && (
-                                        <tr>
-                                            <td colSpan={labelCols} style={{ ...tdGt, textAlign: "center" }}>GRAND TOTAL</td>
-                                            {showCells &&
-                                                renderColKeys.map((ck) =>
-                                                    pivot.values.map((v, vi) => (
-                                                        <td key={`gt-${ck}-${v.uid}`} style={tdGt}>
-                                                            {fmtAgg(finalize(pivot.colTotals.get(ck)?.[vi], v.agg), v.agg, v.field)}
+                                            {totalRows > 0 && pivot.values.length > 0 && (
+                                                <tr>
+                                                    <td colSpan={labelCols} style={{ ...tdGt, textAlign: "center" }}>GRAND TOTAL</td>
+                                                    {showCells &&
+                                                        renderColKeys.map((ck) =>
+                                                            pivot.values.map((v, vi) => (
+                                                                <td key={`gt-${ck}-${v.uid}`} style={tdGt}>
+                                                                    {fmtAgg(finalize(pivot.colTotals.get(ck)?.[vi], v.agg), v.agg, v.field)}
+                                                                </td>
+                                                            ))
+                                                        )}
+                                                    {pivot.values.map((v, vi) => (
+                                                        <td key={`gtt-${v.uid}`} style={{ ...tdGt, background: "#DCEFD9" }}>
+                                                            {fmtAgg(finalize(pivot.grand[vi], v.agg), v.agg, v.field)}
                                                         </td>
-                                                    ))
-                                                )}
-                                            {pivot.values.map((v, vi) => (
-                                                <td key={`gtt-${v.uid}`} style={{ ...tdGt, border: "2px solid #16A34A", background: "#DCEFD9" }}>
-                                                    {fmtAgg(finalize(pivot.grand[vi], v.agg), v.agg, v.field)}
-                                                </td>
-                                            ))}
-                                        </tr>
-                                    )}
+                                                    ))}
+                                                </tr>
+                                            )}
 
-                                    {totalRows === 0 && !error && (
-                                        <tr>
-                                            <td colSpan={10} style={{ padding: 20, textAlign: "center", color: "#999" }}>
-                                                No data to display. Add fields to Rows/Columns/Values, or loosen the filters.
-                                            </td>
-                                        </tr>
-                                    )}
-                                </tbody>
-                            </table>
+                                            {totalRows === 0 && !error && (
+                                                <tr>
+                                                    <td colSpan={10} style={{ padding: 20, textAlign: "center", color: "#999" }}>
+                                                        No data to display. Add fields to Rows/Columns/Values, or loosen the filters.
+                                                    </td>
+                                                </tr>
+                                            )}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
                         )}
                     </div>
                 </div>
@@ -1762,6 +2340,9 @@ const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, tabKey, dateFr
                     }}
                 />
             )}
+
+            {/* floating label that follows the mouse while dragging (moved by ref, never re-rendered) */}
+            <div ref={ghostRef} className="pv-ghost" />
         </div>
     );
 };

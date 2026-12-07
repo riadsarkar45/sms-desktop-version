@@ -1125,8 +1125,8 @@ const LotCountPiFields = ({
     // A composition filled automatically from the base work order stays selectable
     const compositionOptions =
         !isDefault &&
-        item.yarnComposition &&
-        !baseCompositionOptions.includes(item.yarnComposition)
+            item.yarnComposition &&
+            !baseCompositionOptions.includes(item.yarnComposition)
             ? [...baseCompositionOptions, item.yarnComposition]
             : baseCompositionOptions;
 
@@ -1158,8 +1158,8 @@ const LotCountPiFields = ({
 
     const piOptions =
         !isDefault &&
-        item.piNo &&
-        !basePiOptions.some((entry) => entry.piNo === item.piNo)
+            item.piNo &&
+            !basePiOptions.some((entry) => entry.piNo === item.piNo)
             ? [...basePiOptions, { piNo: item.piNo, totalQuantity: null }]
             : basePiOptions;
 
@@ -1247,10 +1247,10 @@ const LotCountPiFields = ({
                     >
                         <option value="">
                             {ydBatchLoading
-                                    ? "Loading..."
-                                    : ydOptions.length === 0
-                                        ? "N/A"
-                                        : "Select Y/D batch"}
+                                ? "Loading..."
+                                : ydOptions.length === 0
+                                    ? "N/A"
+                                    : "Select Y/D batch"}
                         </option>
                         {ydOptions.map((batch) => (
                             <option key={batch} value={batch}>
@@ -2135,7 +2135,7 @@ const NewOrder = () => {
                             bookedQuantity: booked,
                             availableQuantity:
                                 item?.availableQuantity === undefined ||
-                                item?.availableQuantity === null
+                                    item?.availableQuantity === null
                                     ? booked
                                     : toNum(item.availableQuantity),
                         };
@@ -3484,9 +3484,11 @@ const NewOrder = () => {
     // ---------------------------------------------------------
     // Submit work order
     // ---------------------------------------------------------
+
     const handleSubmit = async () => {
         // Ref lock blocks double clicks instantly (state is async)
         if (submitLockRef.current || isSaved) return;
+
         if (!validateForm()) return;
 
         if (!styleData) {
@@ -3501,12 +3503,45 @@ const NewOrder = () => {
         try {
             // Common fields for one composition
             const baseComposition = (row) => ({
+                styleRequirementRowId: Number(
+                    row.styleRequirementRowId ?? row.id
+                ),
                 composition: row.composition,
                 color: row.color,
                 orderQty: row.orderQty,
             });
 
+            // Validate every composition before building the payload
+            for (let i = 0; i < rows.length; i++) {
+                const row = rows[i];
+
+                if (!row.composition || !row.color) {
+                    const message = `Composition and Color are required for Composition ${i + 1}`;
+
+                    setFormError(message);
+                    showNotification(message, "error");
+                    return;
+                }
+
+                const styleRowId = row.styleRequirementRowId ?? row.id;
+
+                if (
+                    styleRowId === null ||
+                    styleRowId === undefined ||
+                    String(styleRowId).trim() === "" ||
+                    !Number.isInteger(Number(styleRowId))
+                ) {
+                    const message = `Composition ${i + 1} has no valid style row id. Click "Refresh Items" and try again.`;
+
+                    setFormError(message);
+                    showNotification(message, "error");
+                    return;
+                }
+            }
+
+            // Build compositions payload
             const compositions = rows.flatMap((row) => {
+                // Yarn dyeing order
                 if (orderType === "yarnDyeingOrder") {
                     const yarnColors = (row.yarnColors ?? []).map((yc) => ({
                         color: String(yc.color).trim(),
@@ -3528,8 +3563,9 @@ const NewOrder = () => {
                             yarnCount: "",
                             stichLength: "",
                             machineDia: "",
-                            // composition-level yarn composition + PI = those of the first color
-                            yarnComposition: yarnColors[0]?.yarnComposition ?? "",
+                            // Composition-level yarn composition + PI = those of the first color
+                            yarnComposition:
+                                yarnColors[0]?.yarnComposition ?? "",
                             piNo: yarnColors[0]?.piNo ?? "",
                             yarnColors,
                         },
@@ -3537,7 +3573,7 @@ const NewOrder = () => {
                 }
 
                 // AOP / Dyeing: a single entry per composition, with its PI No
-                // (DEFAULT PI for the default lot / count)
+                // DEFAULT PI for the default lot / count
                 if (getRules(orderType).compact) {
                     const lot = row.lots?.[0] ?? {};
 
@@ -3558,9 +3594,10 @@ const NewOrder = () => {
                     ];
                 }
 
-                // One payload entry per Work Order line. Each line has its own
-                // qty, lot, yarn count, yarn composition and PI; price / stich length / machine
-                // dia are shared from the composition.
+                // One payload entry per Work Order line.
+                // Each line has its own qty, lot, yarn count,
+                // yarn composition and PI.
+                // Price / stich length / machine dia are shared from the composition.
                 return (row.lots ?? []).map((lot) => ({
                     ...baseComposition(row),
                     workOrderQty: lot.workOrderQty,
@@ -3571,12 +3608,14 @@ const NewOrder = () => {
                     piNo: getPiForPayload(lot),
                     stichLength: String(row.stichLength ?? "").trim(),
                     machineDia: String(row.machineDia ?? "").trim(),
-                    ...(orderType === "knittingOrder" && String(lot.ydBatch ?? "").trim()
+                    ...(orderType === "knittingOrder" &&
+                        String(lot.ydBatch ?? "").trim()
                         ? { ydBatch: String(lot.ydBatch).trim() }
                         : {}),
                 }));
             });
 
+            // Final API payload
             const payload = {
                 workOrderPlaceDate: formData.workOrderPlaceDate,
                 workOrderNo: formData.workOrderNo.trim(),
@@ -3587,7 +3626,9 @@ const NewOrder = () => {
                 styleNo: styleData.styleNo,
                 compositions,
             };
+
             console.log(payload, "payload for creating job");
+
             // 30s timeout so a hanging server can never leave the UI stuck
             const response = await axiosPrivate.post(
                 "/api/create-job",
@@ -3596,6 +3637,7 @@ const NewOrder = () => {
             );
 
             const responseType = response.data?.type;
+
             const isSuccess = responseType
                 ? responseType === "success"
                 : true;
@@ -3615,8 +3657,8 @@ const NewOrder = () => {
                         navigate("/dashboard/style-requirement");
                     }, 1500);
                 } else {
-                    // Stay on the page and reload the style + lots so
-                    // previous work order qty and available qty are current.
+                    // Stay on the page and reload the style + lots
+                    // so previous work order qty and available qty are current.
                     setReloadKey((prev) => prev + 1);
                 }
             } else {
@@ -3633,7 +3675,7 @@ const NewOrder = () => {
                 error?.code === "ECONNABORTED"
                     ? "Request timed out. Please check the order list before trying again."
                     : error?.response?.data?.message ||
-                      "Failed to create order. Please try again.";
+                    "Failed to create order. Please try again.";
 
             setFormError(message);
             showNotification(message, "error");
@@ -3642,6 +3684,7 @@ const NewOrder = () => {
             setIsSubmitting(false);
         }
     };
+
 
     const handleCancel = () => navigate(-1);
 

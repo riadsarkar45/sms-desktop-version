@@ -460,7 +460,7 @@ const DeliveryRowInputs = ({
             )}
           </>
         ) : (
-          <input
+          <inputN
             onChange={(e) => handleEditOnChange(row.yarnId, e)}
             name="toFactory"
             value={toFactoryValue}

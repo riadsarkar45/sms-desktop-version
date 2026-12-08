@@ -1077,7 +1077,7 @@ const Reconciliation = () => {
                 return;
             }
             payload.notes = "";
-
+            console.log(payload, "payload for reconciliation");
             await axiosPrivate.patch(`/api/styles/${encodeURIComponent(jobNo)}/reconciliation`, payload);
             setEditingJobNo(null);
             setEditValues(prev => {

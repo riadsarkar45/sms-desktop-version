@@ -460,7 +460,7 @@ const DeliveryRowInputs = ({
             )}
           </>
         ) : (
-          <inputN
+          <input
             onChange={(e) => handleEditOnChange(row.yarnId, e)}
             name="toFactory"
             value={toFactoryValue}
@@ -890,7 +890,7 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
     return { payload: fullPayload };
   };
 
-  const buildGreyReceivedBatchPayload = (row) => {
+   const buildGreyReceivedBatchPayload = (row) => {
     const members = row.members || [row];
     const representative = changedField?.[row.yarnId] || {};
     const qty = Number(representative.deliveryQty);
@@ -907,16 +907,28 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
     //   return { error: `Grey Received quantity (${formatKg(qty)}) exceeds the combined outstanding quantity (${formatKg(totalRemaining)}).` };
     // }
 
-    // Kept: with nothing outstanding there is no work order to allocate the qty to.
-    if (totalRemaining <= 0) return { error: "No outstanding quantity remains for this composition." };
+    // TEMPORARILY DISABLED: "no outstanding quantity" block
+    // if (totalRemaining <= 0) return { error: "No outstanding quantity remains for this composition." };
 
-    const eligibleCapacities = capacities.filter((item) => item.remaining > 0);
+    // Nothing outstanding -> split equally across all work orders.
+    // Otherwise -> split in proportion to the outstanding qty.
+    const hasOutstanding = totalRemaining > 0;
+    const eligibleCapacities = hasOutstanding
+      ? capacities.filter((item) => item.remaining > 0)
+      : capacities;
+
     let allocated = 0;
     const allocations = eligibleCapacities.map((item, index) => {
+      const share = hasOutstanding
+        ? item.remaining / totalRemaining
+        : 1 / eligibleCapacities.length;
+
+      // the last one takes the rounding difference so the total matches qty
       const allocationQty = index === eligibleCapacities.length - 1
         ? Number((qty - allocated).toFixed(2))
-        : Number((qty * item.remaining / totalRemaining).toFixed(2));
+        : Number((qty * share).toFixed(2));
       allocated += allocationQty;
+
       return {
         yarnId: item.member.yarnId,
         workOrderId: item.member.workOrderId,

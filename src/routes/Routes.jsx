@@ -53,6 +53,9 @@ import InTransit from "../pages/movement/In-Transit";
 import YarnDyeing from "../pages/movement/YarnDyed";
 import SystemMonitor from "../pages/monitoring/SystemMonitor";
 import MasterLc from "../pages/mis/MasterLc";
+import AccExpensess from "../pages/auditorTask/Acc.expencess";
+import ExpensesReport from "../pages/auditorTask/ExpensesReport";
+import Expensesreport from "../pages/auditorTask/ExpensesReport";
 
 const routers = createBrowserRouter([
   {
@@ -286,6 +289,26 @@ const routers = createBrowserRouter([
               {
                 path: "master-lc",
                 element: <MasterLc/>,
+              },
+              {
+                path: "petty-cash",
+                element: <AccExpensess/>,
+              },
+              {
+                path: "expenses-report",
+                element:<Expensesreport/>,
+              },
+              {
+                path: "neddle-used-report",
+                element:<Neddle-used/>,
+              },
+              {
+                path: "profit-loss-report",
+                element:<Profit-loss/>,
+              },
+              {
+                path: "style-wise-closing-report",
+                element:<job-wise-closing/>,
               },
 
             ],

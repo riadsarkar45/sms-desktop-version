@@ -45,12 +45,15 @@ import {
   Move,
   Move3D,
   DollarSign,
+  ShipCargoIcon,
+  BanknoteArrowDownIcon,
 } from "lucide-react";
 
 import UseUserRoles from "../hooks/all-users/UseUserRoles";
 import { useAuth } from "../auth/AuthContext";
 import { useSocket } from "../hooks/socketProvider/SocketContext";
 import Logo from "../assets/image.png";
+import { GiSewingMachine, GiSewingNeedle } from 'react-icons/gi';
 import { Spool } from "lucide";
 
 // --------------------------------------------------
@@ -731,24 +734,7 @@ export default function Sidebar() {
     },
   ].filter((item) => sections.workOrders?.[item.permission] === true);
 
-  const debitNoteItems = [
-    // {
-    //   label: "Create Debit Note",
-    //   path: "/dashboard/debit-note",
-    //   icon: FilePlus,
-    // },
-    // {
-    //   label: "Debit Note Lists",
-    //   path: "/dashboard/debit-note/list",
-    //   icon: FileSpreadsheet,
-    // },
-    // {
-    //   label: "Requested Debit Notes",
-    //   path: "/dashboard/debit-note/requested",
-    //   icon: ClipboardList,
-    // },
-  ];
-
+  
   const movementItems = [
     {
       label: "AOP",
@@ -839,9 +825,39 @@ export default function Sidebar() {
   const auditTasks = sections.mis
     ? [
       {
+        label: "Daily Petty Cash",
+        path: "/dashboard/petty-cash",
+        icon: Wallet,
+      },
+      {
+        label: "Monthly Salary & Expenses",
+        path: "/dashboard/expenses-report",
+        icon: BanknoteArrowDownIcon,
+      },
+      {
+        label: "Monthly Neddle Used Report",
+        path: "/dashboard/neddle-used",
+        icon: GiSewingNeedle,
+      },
+      {
+        label: "Monthly Profit & Loss Report",
+        path: "/dashboard/profit-loss",
+        icon: DollarSign,
+      },
+      {
+        label: "Job Wise Closing Report",
+        path: "/dashboard/job-wise-closing",
+        icon: Boxes,
+      },
+      {
+        label: "Monthly Rental Machine Report",
+        path: "/dashboard/rental-mc",
+        icon: GiSewingMachine,
+      },
+      {
         label: "Contract Manu. Bill",
         path: "/dashboard/contract-billing",
-        icon: Wallet,
+        icon: Users,
       },
       {
         label: "Partial Process Control",
@@ -947,12 +963,7 @@ export default function Sidebar() {
       icon: ClipboardList,
       items: workOrderItems,
     },
-    {
-      id: "debit-note",
-      label: "Debit Note",
-      icon: FileText,
-      items: debitNoteItems,
-    },
+    
     {
       id: "all-parties",
       label: "All Parties",

@@ -164,33 +164,57 @@ const fmt = (value) => num(value).toFixed(2)
 const normalizeText = (value) =>
   String(value ?? '').trim().toLowerCase()
 
-// Fallback only: used when NO stock has been entered.
+// Fallback only: used when the API sends no calculatedPhysicalBalance.
 const calcPhysicalBalance = ({
   received,
   returnSpinning,
   deliveryKnitting,
   returnFromKnitting,
+  deliveryForYd,
+  returnFromYd,
 }) =>
   num(received) -
   num(returnSpinning) -
-  num(deliveryKnitting) +
-  num(returnFromKnitting)
+  num(deliveryKnitting) -
+  num(deliveryForYd) +
+  num(returnFromKnitting) +
+  num(returnFromYd)
 
-// Fallback only: used when NO stock has been entered.
+// Assign Balance = the yarn still free to assign.
+//   Assign Balance = Physical Stock + Delivery (Knitting) - Assign Qty
+// which is the same as
+//   Received - Return to Spinning - Assign Qty + Return from Knitting
+// - At first (nothing assigned) Assign Balance = Physical Stock.
+// - Assigning a qty reduces Assign Balance by that qty (Assign Qty adds up
+//   on every re-assign).
+// - Delivery to knitting reduces Physical Stock only; Assign Balance does
+//   not change.
+// - Return from knitting reduces the net delivery, increases Physical Stock
+//   AND increases Assign Balance by the returned qty.
+// Example: received 10000 -> stock 10000, assign balance 10000.
+//   assign 5000        -> stock 10000, assign balance 5000
+//   deliver 5000       -> stock 5000,  assign balance 5000
+//   re-assign 2000     -> stock 5000,  assign balance 3000
+//   return 1000        -> stock 6000,  assign balance 4000
 const calcAssignBalance = ({
+  physicalBalance,
   assignQty,
   deliveryKnitting,
-  returnFromKnitting,
 }) =>
-  num(assignQty) -
-  num(deliveryKnitting) +
-  num(returnFromKnitting)
+  num(physicalBalance) +
+  num(deliveryKnitting) -
+  num(assignQty)
 
 // Rows from the API.
-// If stock was entered for the lot (balanceSource === 'entered'),
-// the API values are used. Otherwise the calculation is the fallback.
+// The backend (yarnStockTable) already calculates Assign Balance and
+// calculatedPhysicalBalance (including yarn dye delivery / return), so those
+// values are used. If a value is missing, the same rules are the fallback.
 const normalizeRow = (row) => {
-  const hasEnteredStock = row.balanceSource === 'entered'
+  const physicalBalance =
+    row.calculatedPhysicalBalance !== undefined &&
+    row.calculatedPhysicalBalance !== null
+      ? num(row.calculatedPhysicalBalance)
+      : calcPhysicalBalance(row)
 
   return {
     ...row,
@@ -209,13 +233,16 @@ const normalizeRow = (row) => {
     deliveryKnitting: num(row.deliveryKnitting),
     returnFromKnitting: num(row.returnFromKnitting),
 
-    assignBalance: hasEnteredStock
-      ? num(row.assignBalance)
-      : calcAssignBalance(row),
+    assignBalance:
+      row.assignBalance !== undefined && row.assignBalance !== null
+        ? num(row.assignBalance)
+        : calcAssignBalance({
+            physicalBalance,
+            assignQty: row.assignQty,
+            deliveryKnitting: row.deliveryKnitting,
+          }),
 
-    physicalBalance: hasEnteredStock
-      ? num(row.calculatedPhysicalBalance)
-      : calcPhysicalBalance(row),
+    physicalBalance,
   }
 }
 

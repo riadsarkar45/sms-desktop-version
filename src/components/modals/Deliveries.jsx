@@ -510,6 +510,9 @@ const DeliveryRowInputs = ({
 const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, changedField, handleEditOnChange, handleSubmit, isLoading }) => {
   const [openYarnIds, setOpenYarnIds] = useState(new Set());
 
+  // Validation messages shown inside the component (above the Submit All button)
+  const [submitErrors, setSubmitErrors] = useState([]);
+
   // Linked composition(s) per row (keyed by the row's yarnId):
   // { loading: boolean, items: [...matched compositions only], error?: string }
   const [compositionDetails, setCompositionDetails] = useState({});
@@ -898,9 +901,13 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
       remaining: Math.max(0, computeDeliveryTotals(member.deliveries, member.workOrderQty).remaining),
     }));
     const totalRemaining = capacities.reduce((sum, item) => sum + item.remaining, 0);
-    if (qty - totalRemaining > 0.01) {
-      return { error: `Grey Received quantity (${formatKg(qty)}) exceeds the combined outstanding quantity (${formatKg(totalRemaining)}).` };
-    }
+
+    // TEMPORARILY DISABLED: split quantity limit (restore after the other team's update)
+    // if (qty - totalRemaining > 0.01) {
+    //   return { error: `Grey Received quantity (${formatKg(qty)}) exceeds the combined outstanding quantity (${formatKg(totalRemaining)}).` };
+    // }
+
+    // Kept: with nothing outstanding there is no work order to allocate the qty to.
     if (totalRemaining <= 0) return { error: "No outstanding quantity remains for this composition." };
 
     const eligibleCapacities = capacities.filter((item) => item.remaining > 0);
@@ -981,10 +988,8 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
       }
     }
 
-    if (errors.length > 0) {
-      alert(errors.join("\n"));
-      return;
-    }
+    setSubmitErrors(errors);
+    if (errors.length > 0) return;
 
     for (const row of rowsToSubmit) {
       const payload = payloadsByYarnId[row.yarnId];
@@ -1204,6 +1209,14 @@ const Deliveries = ({ deliveries, deliveryIssue, challanIssue, orderType, change
           ))
         )}
       </div>
+
+      {openYarnIds.size > 0 && submitErrors.length > 0 && (
+        <div className="bg-red-100 border border-red-500 text-red-700 text-xs p-3 mx-5 my-2 rounded-md">
+          {submitErrors.map((message, index) => (
+            <p key={index}>{message}</p>
+          ))}
+        </div>
+      )}
 
       {openYarnIds.size > 0 && (
         <div className="flex items-center justify-end gap-3 px-5 py-3 border-t border-gray-100 bg-gray-50 rounded-b-xl">

@@ -40,6 +40,8 @@ const toNum = (value) => {
 
 const str = (value) => String(value ?? "").trim();
 
+const toList = (value) => (Array.isArray(value) ? value : []);
+
 // Keeps only digits and a single decimal point
 const sanitizeDecimal = (value) =>
     String(value ?? "")
@@ -72,8 +74,8 @@ const INVENTORY_FIELDS = new Set(["lotNo", "yarnCount", "piNo"]);
 
 // ---------------------------------------------------------
 // Default lot / count / PI (ALL order types)
-// Selectable from the dropdowns, and selected automatically when the job has
-// no lot / yarn count at all.
+// Selectable from the dropdowns, and selected automatically when the
+// composition has no lot / yarn count at all.
 // A line that uses them ALWAYS carries DEFAULT PI too, so the backend
 // still receives a PI No. It has no stock bucket.
 // A default line has no yarn composition (the field is locked and empty).
@@ -94,7 +96,7 @@ const getCompositionForPayload = (item) =>
     isDefaultItem(item) ? "" : str(item?.yarnComposition);
 
 // Stable ids so React keys stay correct when yarn colors are removed
-// `prefilled` = the line was filled automatically from the job's base work order
+// `prefilled` = the line was filled automatically from the composition's base work order
 // (cleared as soon as the user edits the line)
 let yarnColorCounter = 0;
 const defaultYarnColor = (init = {}) => ({
@@ -142,8 +144,10 @@ const getFactoryName = (factory) => {
 // ---------------------------------------------------------
 const uniqSorted = (values) => [...new Set(values)].sort();
 
-const inventoryKey = (piNo, lotNo, yarnCount) =>
-    JSON.stringify([piNo, lotNo, yarnCount]);
+// `scope` keeps the balance of a composition's own base lots apart from the
+// shared raw stock balance ("stock") and from other compositions ("row:<id>")
+const inventoryKey = (piNo, lotNo, yarnCount, scope = "") =>
+    JSON.stringify([scope, piNo, lotNo, yarnCount]);
 
 const getAllLots = (inventory) =>
     uniqSorted(inventory.map((entry) => entry.lotNo));
@@ -263,8 +267,8 @@ const pickCompositionForLine = (inventory, item) => {
 //  - COUNT picked first    -> nothing else is selected (no lot, no PI)
 //  - COUNT changed while a lot is chosen -> the PI and composition are re-selected
 //  - PI picked             -> the composition of that PI is re-selected
-// `inventory` should already be filtered by the line's qty (filterInventoryByQty).
-// Only the default values are handled separately.
+// `inventory` should already be the composition's own list, filtered by the line's qty
+// (filterInventoryByQty). Only the default values are handled separately.
 const applyInventoryChange = (item, field, value, inventory = []) => {
     // Picking the default lot / count / PI selects ALL THREE defaults
     // (a default line has no yarn composition)
@@ -375,6 +379,45 @@ const compositionRequired = (item, inventory, ydLots = []) => {
 const hasValue = (value) =>
     value !== "" && value !== null && value !== undefined;
 
+// ---------------------------------------------------------
+// PER COMPOSITION stock helpers
+// A composition that already has a base work order (first knitting / yarn dyeing
+// order of THAT composition) only sees its own base lots (`baseStockByRow`).
+// A composition without a base order sees the full raw yarn stock.
+// ---------------------------------------------------------
+const normalizeStock = (list) =>
+    toList(list)
+        .map((item) => ({
+            piNo: str(item?.piNo),
+            lotNo: str(item?.lotNo),
+            yarnCount: str(item?.yarnCount),
+            yarnComposition: cleanComposition(item?.yarnComposition),
+            totalQuantity: toNum(item?.totalQuantity),
+        }))
+        .filter(
+            (item) =>
+                item.piNo &&
+                item.lotNo &&
+                item.yarnCount &&
+                item.totalQuantity > 0
+        )
+        // the default lot / count / PI have no stock bucket
+        .filter(
+            (item) =>
+                item.lotNo !== DEFAULT_LOT &&
+                item.yarnCount !== DEFAULT_COUNT &&
+                item.piNo !== DEFAULT_PI
+        );
+
+const rowKey = (row) => Number(row?.styleRequirementRowId ?? row?.id);
+
+const isRowRestricted = (row, byRow) => rowKey(row) in byRow;
+
+const getRowInventory = (row, full, byRow) => byRow[rowKey(row)] ?? full;
+
+const getRowScope = (row, byRow) =>
+    isRowRestricted(row, byRow) ? `row:${rowKey(row)}` : "stock";
+
 // Yarn requirement for one composition.
 // The process loss saved on the style (style summary) is the source of truth;
 // a composition's own process loss is only a fallback when the style has none.
@@ -471,8 +514,8 @@ const getRules = (orderType) =>
 // ---------------------------------------------------------
 // AOP / Dyeing lot helpers
 // They use the SAME lot list as the other order types: the full yarn stock
-// when the job has no knitting / yarn dyeing order yet, otherwise only the
-// lots of the job's first (base) order.
+// for a composition without a base order, otherwise only the lots of that
+// composition's own base order.
 // Lot is picked first: its yarn count, yarn composition and PI are selected automatically.
 // Each PI option: { piNo, totalQuantity } (null when unknown).
 // The inventory passed in is already filtered by the entered qty.
@@ -560,36 +603,44 @@ const fillDefaultLotValues = (rows, orderType) => {
     );
 };
 
-// One place that decides what Lot / Count / PI the rows should hold:
-//  - real lots exist  -> clear the defaults
+// One place that decides what Lot / Count / PI each composition should hold.
+// It is decided PER COMPOSITION (`noLotsForRow(row)`):
+//  - the composition has lots to choose from -> clear the defaults
 //                        (AOP / Dyeing keep a default the user picked on purpose)
-//  - nothing found    -> select DEFAULT LOT / DEFAULT COUNT / DEFAULT PI
-const syncDefaultLots = (rows, orderType, noLotsFound) => {
+//  - nothing found for it                    -> select DEFAULT LOT / DEFAULT COUNT / DEFAULT PI
+const syncDefaultLots = (rows, orderType, noLotsForRow) => {
     if (!orderType) return rows;
 
-    // AOP / Dyeing never use the default lot / count / PI: real values only
-    if (noLotsFound && !getRules(orderType).compact) {
-        return fillDefaultLotValues(rows, orderType);
-    }
+    const compact = Boolean(getRules(orderType).compact);
 
-    return clearDefaultLotValues(rows);
+    return rows.map((row) => {
+        // AOP / Dyeing never use the default lot / count / PI: real values only
+        const [fixed] =
+            !compact && noLotsForRow(row)
+                ? fillDefaultLotValues([row], orderType)
+                : clearDefaultLotValues([row]);
+
+        return fixed;
+    });
 };
 
 // ---------------------------------------------------------
-// PREFILL from the job's BASE work order
-// The base order is the first knitting / yarn dyeing order created in the job.
+// PREFILL from each composition's BASE work order
+// The base order of a composition is the first knitting / yarn dyeing order
+// created for THAT composition.
 // The backend returns, per composition, its lot / yarn count / yarn composition / PI
 // and the REMAINING qty (base qty minus what earlier orders of this type already used).
 // The new order starts with exactly those values; only the lots of the base
-// order can be selected.
+// order can be selected for that composition. Compositions without a base
+// order are not touched.
 //   knitting (base = yarn dyeing) -> lot becomes the Y/D batch
 //   yarn dyeing (base = knitting) -> one color line per lot
 //   AOP / dyeing                  -> one set of details
 // ---------------------------------------------------------
 const EMPTY_PREFILL = { key: "", version: 0, sourceOrderType: null, rows: [] };
 
-// Which lots the lot / count / PI dropdowns are limited to
-const EMPTY_LOT_SOURCE = { key: "", restricted: false, baseOrderType: null };
+// Job-level label info for the loaded order type + job
+const EMPTY_LOT_SOURCE = { key: "", baseOrderType: null };
 
 // A line the user has not typed anything into yet
 // (empty, or only holding the default lot / count / PI)
@@ -617,29 +668,28 @@ const compositionForLine = (line) =>
     isDefaultItem(line) ? "" : cleanComposition(line.yarnComposition);
 
 const applyPrefillToRows = (rows, prefill, orderType) => {
-    if (
-        !prefill?.sourceOrderType ||
-        !Array.isArray(prefill.rows) ||
-        prefill.rows.length === 0
-    ) {
+    if (!Array.isArray(prefill?.rows) || prefill.rows.length === 0) {
         return rows;
     }
 
+    // per composition: its own lines + the type of ITS base order
     const byRow = new Map(
-        prefill.rows.map((item) => [
-            Number(item.styleRequirementRowId),
-            item.lines ?? [],
-        ])
+        prefill.rows.map((item) => [Number(item.styleRequirementRowId), item])
     );
 
     const isYD = orderType === "yarnDyeingOrder";
     const isKnitting = orderType === "knittingOrder";
     const isCompact = Boolean(getRules(orderType).compact);
-    const fromYd = prefill.sourceOrderType === "yarnDyeingOrder";
 
     return rows.map((row) => {
-        const sourceLines = byRow.get(Number(row.styleRequirementRowId ?? row.id));
-        if (!sourceLines || sourceLines.length === 0) return row;
+        const source = byRow.get(Number(row.styleRequirementRowId ?? row.id));
+        const sourceLines = source?.lines ?? [];
+        if (sourceLines.length === 0) return row;
+
+        const sourceType = source?.sourceOrderType ?? prefill.sourceOrderType;
+        if (!sourceType) return row;
+
+        const fromYd = sourceType === "yarnDyeingOrder";
 
         const current = (isYD ? row.yarnColors : row.lots) ?? [];
         if (!canPrefillLines(current, isYD)) return row;
@@ -890,7 +940,8 @@ const JobLotSelect = ({
 // PI No field used by AOP / Dyeing (compact design).
 //  - a dropdown with the PI numbers of the chosen lot + count (balance shown)
 // `usage` is a Map(inventoryKey -> qty requested by ALL lines of this order).
-const CompactPiField = ({ item, options, loading, usage, onChange }) => {
+// `scope` = the composition's stock scope ("stock" or "row:<id>").
+const CompactPiField = ({ item, options, loading, usage, scope = "", onChange }) => {
     // A PI filled automatically from the base work order stays selectable
     const shownOptions =
         item.piNo && !options.some((option) => option.piNo === item.piNo)
@@ -902,7 +953,7 @@ const CompactPiField = ({ item, options, loading, usage, onChange }) => {
 
     const usedQty =
         item.piNo && availableQty !== null
-            ? usage?.get(inventoryKey(item.piNo, item.lotNo, item.yarnCount)) ?? 0
+            ? usage?.get(inventoryKey(item.piNo, item.lotNo, item.yarnCount, scope)) ?? 0
             : 0;
 
     const isOver = availableQty !== null && usedQty > availableQty;
@@ -963,7 +1014,8 @@ const CompactPiField = ({ item, options, loading, usage, onChange }) => {
 // Lot and Count sit side by side, Yarn Composition and PI No span the full width underneath.
 // `usage` is a Map(inventoryKey -> qty requested by ALL lines of this order)
 // so each card can show a live stock bar for its PI.
-// `noLots` = nothing found for this job: DEFAULT LOT / DEFAULT COUNT / DEFAULT PI are offered.
+// `scope` = the composition's stock scope, so the bar uses the right balance.
+// `noLots` = nothing found for this composition: DEFAULT LOT / DEFAULT COUNT / DEFAULT PI are offered.
 // Order of selection: QTY first (filters the dropdowns), then LOT -> its yarn count, yarn composition
 // and PI are selected automatically.
 // `qty` = the work order qty of this line / color. Only lots, counts, compositions and PIs whose
@@ -974,6 +1026,7 @@ const LotCountPiFields = ({
     inventory,
     loading,
     usage,
+    scope = "",
     qty = "",
     noLots = false,
     showYdBatch = false,
@@ -1028,7 +1081,7 @@ const LotCountPiFields = ({
                     ? lotCounts
                     : getAllCounts(stock);
 
-    // Nothing found for this job: offer the defaults
+    // Nothing found: offer the defaults
     if ((noLots || item.lotNo === DEFAULT_LOT) && !lotOptions.includes(DEFAULT_LOT)) {
         lotOptions = [...lotOptions, DEFAULT_LOT];
     }
@@ -1072,8 +1125,8 @@ const LotCountPiFields = ({
     // A composition filled automatically from the base work order stays selectable
     const compositionOptions =
         !isDefault &&
-        item.yarnComposition &&
-        !baseCompositionOptions.includes(item.yarnComposition)
+            item.yarnComposition &&
+            !baseCompositionOptions.includes(item.yarnComposition)
             ? [...baseCompositionOptions, item.yarnComposition]
             : baseCompositionOptions;
 
@@ -1105,8 +1158,8 @@ const LotCountPiFields = ({
 
     const piOptions =
         !isDefault &&
-        item.piNo &&
-        !basePiOptions.some((entry) => entry.piNo === item.piNo)
+            item.piNo &&
+            !basePiOptions.some((entry) => entry.piNo === item.piNo)
             ? [...basePiOptions, { piNo: item.piNo, totalQuantity: null }]
             : basePiOptions;
 
@@ -1126,7 +1179,7 @@ const LotCountPiFields = ({
         : null;
 
     const usedQty = hasFullKey
-        ? usage?.get(inventoryKey(item.piNo, item.lotNo, item.yarnCount)) ?? 0
+        ? usage?.get(inventoryKey(item.piNo, item.lotNo, item.yarnCount, scope)) ?? 0
         : 0;
 
     const isOver = availableQty !== null && usedQty > availableQty;
@@ -1159,11 +1212,11 @@ const LotCountPiFields = ({
 
             <div className="min-w-0">
                 <label className="mb-1.5 block text-xs font-medium text-slate-600">
-                    Lot No <span className="text-red-500">*</span>
+                    Lot No {!hasYd && <span className="text-red-500">*</span>}
                 </label>
                 <select
                     value={item.lotNo}
-                    disabled={loading || (noStock && !noLots)}
+                    disabled={loading || (noStock && !noLots && !hasYd)}
                     onChange={(e) => onChange("lotNo", e.target.value)}
                     className={SELECT_CLASS}
                 >
@@ -1194,10 +1247,10 @@ const LotCountPiFields = ({
                     >
                         <option value="">
                             {ydBatchLoading
-                                    ? "Loading..."
-                                    : ydOptions.length === 0
-                                        ? "N/A"
-                                        : "Select Y/D batch"}
+                                ? "Loading..."
+                                : ydOptions.length === 0
+                                    ? "N/A"
+                                    : "Select Y/D batch"}
                         </option>
                         {ydOptions.map((batch) => (
                             <option key={batch} value={batch}>
@@ -1460,6 +1513,7 @@ const LinesBoard = ({
     inventory,
     loading,
     usage,
+    scope = "",
     noLots = false,
     restrictedNote = "",
     showYdBatch = false,
@@ -1552,6 +1606,7 @@ const LinesBoard = ({
                 inventory={inventory}
                 loading={loading}
                 usage={usage}
+                scope={scope}
                 qty={isYarnDyeing ? item.qty : item.workOrderQty}
                 noLots={noLots}
                 showYdBatch={showYdBatch}
@@ -1584,7 +1639,7 @@ const LinesBoard = ({
                     {noLots && (
                         <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-amber-600">
                             <AlertCircle size={12} className="shrink-0" />
-                            No lot or yarn count found for this job. {DEFAULT_LOT},{" "}
+                            No lot or yarn count found for this composition. {DEFAULT_LOT},{" "}
                             {DEFAULT_COUNT} and {DEFAULT_PI} are used.
                         </p>
                     )}
@@ -1763,18 +1818,22 @@ const NewOrder = () => {
     }, [isSummaryOpen]);
 
     // Lots from /api/lots-work-orders/:orderType (loaded per order type + job):
-    //  - lotsAndCounts: the lots to choose from, one entry per PI + Lot + Count
-    //    with its yarn composition and available qty:
-    //      * first time in this job: the full yarn stock
-    //      * the job already has a knitting / yarn dyeing order: ONLY the lots
-    //        of the first (base) order, qty = base qty - qty already used by
-    //        earlier orders of this type
-    //  - ydLots: yarn dyeing lots / batches booked for this job (with the qty still available)
-    //  - jobLots: lots + counts (+ PI numbers) already used by any work order
-    //    of this job (AOP + dyeing)
-    //  - prefill: the base order's lot / count / yarn composition / PI / remaining qty per composition
-    //  - lotSource: { restricted, baseOrderType } for the loaded order type + job
+    //  - lotsAndCounts: the FULL raw yarn stock, one entry per PI + Lot + Count
+    //    with its yarn composition and available qty. Used by every composition
+    //    that has NO base work order.
+    //  - baseStockByRow: { styleRequirementRowId: entries[] } ONLY for compositions
+    //    that already have a base work order (first knitting / yarn dyeing order of
+    //    THAT composition). Their lots = the base order's lots, qty = base qty minus
+    //    qty already used by earlier orders of this type.
+    //  - baseTypeByRow: { styleRequirementRowId: baseOrderType } (for labels)
+    //  - ydLots: yarn dyeing lots / batches booked for this job (with the qty still available
+    //    and the compositions that booked them)
+    //  - jobLots: lots + counts (+ PI numbers) already used by any work order of this job
+    //  - prefill: each restricted composition's lot / count / yarn composition / PI / remaining qty
+    //  - lotSource: { key, baseOrderType } for the loaded order type + job
     const [lotsAndCounts, setLotsAndCounts] = useState([]);
+    const [baseStockByRow, setBaseStockByRow] = useState({});
+    const [baseTypeByRow, setBaseTypeByRow] = useState({});
     const [ydLots, setYdLots] = useState([]);
     const [jobLots, setJobLots] = useState([]);
     const [prefill, setPrefill] = useState(EMPTY_PREFILL);
@@ -1934,15 +1993,18 @@ const NewOrder = () => {
 
     // Load the lots for the selected order type + job.
     // Reloaded after a successful save so the available qty stays current.
-    // The backend decides what is offered:
-    //  - the job has no knitting / yarn dyeing order yet  -> the full yarn stock
-    //  - the job already has one (the base order)         -> only its lots, with
-    //    base qty minus what earlier orders of this type used, plus `prefill`
-    //    (the remaining base qty per composition)
+    // The backend returns:
+    //  - data:      the FULL raw yarn stock (never restricted)
+    //  - baseRows:  per composition that already has a base order (first knitting /
+    //               yarn dyeing order of that composition): its own lots, with
+    //               base qty minus what earlier orders of this type used
+    //  - prefill:   the remaining base qty per composition
     // Knitting also gets the yarn dyeing lots of the job (Y/D batches).
     useEffect(() => {
         if (!orderType || !activeJobNo) {
             setLotsAndCounts([]);
+            setBaseStockByRow({});
+            setBaseTypeByRow({});
             setYdLots([]);
             setJobLots([]);
             setPrefill(EMPTY_PREFILL);
@@ -1955,11 +2017,11 @@ const NewOrder = () => {
         const controller = new AbortController();
         const loadKey = `${activeJobNo}|${orderType}`;
 
-        const toList = (value) => (Array.isArray(value) ? value : []);
-
         const fetchLots = async () => {
             setIsLotsAndCountsLoading(true);
             setLotsAndCounts([]);
+            setBaseStockByRow({});
+            setBaseTypeByRow({});
             setYdLots([]);
             setJobLots([]);
             setPrefill(EMPTY_PREFILL);
@@ -1979,29 +2041,25 @@ const NewOrder = () => {
                 const body = response.data ?? {};
                 const isCompactType = Boolean(getRules(orderType).compact);
 
-                setLotsAndCounts(
-                    toList(body.data)
-                        .map((item) => ({
-                            piNo: String(item?.piNo ?? "").trim(),
-                            lotNo: String(item?.lotNo ?? "").trim(),
-                            yarnCount: String(item?.yarnCount ?? "").trim(),
-                            yarnComposition: cleanComposition(item?.yarnComposition),
-                            totalQuantity: toNum(item?.totalQuantity),
-                        }))
-                        .filter(
-                            (item) =>
-                                item.piNo &&
-                                item.lotNo &&
-                                item.yarnCount &&
-                                item.totalQuantity > 0
-                        )
-                        // the default lot / count / PI have no stock bucket
-                        .filter(
-                            (item) =>
-                                item.lotNo !== DEFAULT_LOT &&
-                                item.yarnCount !== DEFAULT_COUNT &&
-                                item.piNo !== DEFAULT_PI
-                        )
+                // full raw yarn stock (used by compositions without a base order)
+                setLotsAndCounts(normalizeStock(body.data));
+
+                // compositions that already have a base order: their own lots only.
+                // A composition stays listed even when no qty is left, so it never
+                // falls back to the raw stock.
+                const baseRows = toList(body.baseRows)
+                    .map((item) => ({
+                        id: Number(item?.styleRequirementRowId),
+                        type: item?.baseOrderType ?? null,
+                        lots: normalizeStock(item?.lots),
+                    }))
+                    .filter((item) => Number.isFinite(item.id));
+
+                setBaseStockByRow(
+                    Object.fromEntries(baseRows.map((item) => [item.id, item.lots]))
+                );
+                setBaseTypeByRow(
+                    Object.fromEntries(baseRows.map((item) => [item.id, item.type]))
                 );
 
                 // Prefer Finish Received batches from the backend. Each batch can contain
@@ -2018,6 +2076,9 @@ const NewOrder = () => {
                             .toLowerCase();
                         const finishQty = toNum(batch?.finishReceivedQuantity);
                         const batchLots = toList(batch?.lots);
+                        const rowIds = toList(batch?.styleRequirementRowIds)
+                            .map(Number)
+                            .filter(Number.isFinite);
 
                         // Keep an entry even if the backend batch has no lot breakdown.
                         const details = batchLots.length ? batchLots : [{
@@ -2040,6 +2101,7 @@ const NewOrder = () => {
                             ),
                             piNo: String(lot?.piNo ?? batch?.piNo ?? "").trim(),
                             colors: [],
+                            styleRequirementRowIds: rowIds,
                             bookedQuantity: finishQty,
                             availableQuantity: finishQty,
                         }));
@@ -2067,10 +2129,13 @@ const NewOrder = () => {
                             colors: toList(item?.colors)
                                 .map((color) => String(color).trim())
                                 .filter(Boolean),
+                            styleRequirementRowIds: toList(item?.styleRequirementRowIds)
+                                .map(Number)
+                                .filter(Number.isFinite),
                             bookedQuantity: booked,
                             availableQuantity:
                                 item?.availableQuantity === undefined ||
-                                item?.availableQuantity === null
+                                    item?.availableQuantity === null
                                     ? booked
                                     : toNum(item.availableQuantity),
                         };
@@ -2104,14 +2169,13 @@ const NewOrder = () => {
                         .filter((item) => item.lotNo)
                 );
 
-                // Is the list limited to the job's base order?
+                // Job-level label info
                 setLotSource({
                     key: loadKey,
-                    restricted: Boolean(body.restricted),
                     baseOrderType: body.baseOrderType ?? null,
                 });
 
-                // Values of the base order (selected automatically)
+                // Values of each composition's base order (selected automatically)
                 const prefillBody = body.prefill ?? {};
                 prefillVersionRef.current += 1;
 
@@ -2122,6 +2186,7 @@ const NewOrder = () => {
                     rows: toList(prefillBody.rows)
                         .map((item) => ({
                             styleRequirementRowId: Number(item?.styleRequirementRowId),
+                            sourceOrderType: item?.sourceOrderType ?? null,
                             lines: toList(item?.lines)
                                 .map((line) => ({
                                     lotNo: str(line?.lotNo),
@@ -2157,10 +2222,12 @@ const NewOrder = () => {
                 console.error("Failed to fetch available lots and yarn counts:", error);
                 if (isMounted) {
                     setLotsAndCounts([]);
+                    setBaseStockByRow({});
+                    setBaseTypeByRow({});
                     setYdLots([]);
                     setJobLots([]);
                     setPrefill(EMPTY_PREFILL);
-                    setLotSource({ key: loadKey, restricted: false, baseOrderType: null });
+                    setLotSource({ key: loadKey, baseOrderType: null });
                     showNotification(
                         error?.response?.data?.message || "Failed to load available lots and yarn counts",
                         "error"
@@ -2179,54 +2246,67 @@ const NewOrder = () => {
         };
     }, [axiosPrivate, showNotification, reloadKey, orderType, activeJobNo]);
 
-    // TRUE when the loaded job has no lot / yarn count to choose from.
-    // Then DEFAULT LOT, DEFAULT COUNT and DEFAULT PI are selected automatically.
-    //  - the list is limited to the base order: never (its lots are the only choice)
-    //  - knitting:       no raw stock AND no Y/D batch (a Y/D batch is a real choice)
+    // Y/D lots / batches that belong to ONE composition.
+    // A batch with no composition info is offered to every composition.
+    const getRowYdLots = useCallback(
+        (row) =>
+            ydLots.filter(
+                (batch) =>
+                    !batch.styleRequirementRowIds?.length ||
+                    batch.styleRequirementRowIds.includes(rowKey(row))
+            ),
+        [ydLots]
+    );
+
+    // TRUE when ONE composition has no lot / yarn count to choose from.
+    // Then DEFAULT LOT, DEFAULT COUNT and DEFAULT PI are selected automatically for it.
+    //  - the composition has a base order: never (its own lots are the only choice)
+    //  - knitting:       no raw stock AND no Y/D batch for it (a Y/D batch is a real choice)
     //  - yarn dyeing:    no raw stock
     //  - AOP / dyeing:   never use the defaults
-    const noLotsFound = useMemo(() => {
-        if (!orderType || !activeJobNo || isLotsAndCountsLoading) return false;
+    const noLotsForRow = useCallback(
+        (row) => {
+            if (!orderType || !activeJobNo || isLotsAndCountsLoading) return false;
 
-        // wait until the lots of THIS order type + job have been loaded
-        if (lotSource.key !== `${activeJobNo}|${orderType}`) return false;
+            // wait until the lots of THIS order type + job have been loaded
+            if (lotSource.key !== `${activeJobNo}|${orderType}`) return false;
 
-        // limited to the base order's lots
-        if (lotSource.restricted) return false;
+            // AOP / Dyeing never use the defaults
+            if (getRules(orderType).compact) return false;
 
-        // AOP / Dyeing never use the defaults
-        if (getRules(orderType).compact) return false;
+            // limited to this composition's base lots
+            if (isRowRestricted(row, baseStockByRow)) return false;
 
-        if (orderType === "knittingOrder") {
-            return lotsAndCounts.length === 0 && ydLots.length === 0;
-        }
+            if (orderType === "knittingOrder") {
+                return lotsAndCounts.length === 0 && getRowYdLots(row).length === 0;
+            }
 
-        return lotsAndCounts.length === 0;
-    }, [
-        orderType,
-        activeJobNo,
-        isLotsAndCountsLoading,
-        jobLots,
-        lotsAndCounts,
-        ydLots,
-        lotSource,
-    ]);
+            return lotsAndCounts.length === 0;
+        },
+        [
+            orderType,
+            activeJobNo,
+            isLotsAndCountsLoading,
+            lotSource,
+            baseStockByRow,
+            lotsAndCounts,
+            getRowYdLots,
+        ]
+    );
 
-    // Keeps the Lot / Count / PI of every line in step with what the job really has:
+    // Keeps the Lot / Count / PI of every line in step with what each composition really has:
     //  - nothing found      -> DEFAULT LOT / DEFAULT COUNT / DEFAULT PI are selected
     //  - real lots found    -> defaults are cleared (AOP / dyeing keep a default the
     //                          user picked)
     // It only fills empty values and clears defaults, so it never overwrites a
     // choice the user makes afterwards.
     useEffect(() => {
-        setRows((prev) =>
-            syncDefaultLots(prev, orderType, noLotsFound)
-        );
-    }, [lotsAndCounts, orderType, noLotsFound]);
+        setRows((prev) => syncDefaultLots(prev, orderType, noLotsForRow));
+    }, [lotsAndCounts, baseStockByRow, orderType, noLotsForRow]);
 
-    // Auto-select the lot / yarn count / yarn composition / PI / qty of the job's BASE work order
-    // (composition by composition). Declared AFTER the sync effect above,
-    // so the base order's values win over the defaults.
+    // Auto-select the lot / yarn count / yarn composition / PI / qty of each composition's BASE work order
+    // (composition by composition; compositions without a base order are left alone).
+    // Declared AFTER the sync effect above, so the base order's values win over the defaults.
     // Each fetched prefill is applied once and never overwrites typed values.
     useEffect(() => {
         if (!orderType || !activeJobNo || isLotsAndCountsLoading) return;
@@ -2238,10 +2318,12 @@ const NewOrder = () => {
         setRows((prev) => applyPrefillToRows(prev, prefill, orderType));
     }, [prefill, orderType, activeJobNo, isLotsAndCountsLoading]);
 
-    // Initial values for a NEW line / color (defaults when nothing was found)
-    const newLineInit = noLotsFound
-        ? { lotNo: DEFAULT_LOT, yarnCount: DEFAULT_COUNT, piNo: DEFAULT_PI }
-        : {};
+    // Initial values for a NEW line / color of a composition that has no lots
+    const DEFAULT_LINE_INIT = {
+        lotNo: DEFAULT_LOT,
+        yarnCount: DEFAULT_COUNT,
+        piNo: DEFAULT_PI,
+    };
 
     // ---------------------------------------------------------
     // Apply selected style data to the form
@@ -2525,20 +2607,25 @@ const NewOrder = () => {
         }, 0);
     }, [rows, orderType]);
 
-    // Live usage per PI + Lot + Count across ALL lines / colors of this order
+    // Live usage per PI + Lot + Count across ALL lines / colors of this order.
+    // The key carries the composition's scope: a composition with its own base lots
+    // ("row:<id>") never shares a balance with another one, while compositions that use
+    // the raw stock ("stock") share the stock balance.
     // (default lot lines have no stock bucket, so they never count here)
     const bucketUsage = useMemo(() => {
         const usage = new Map();
 
-        const add = (item, qty) => {
-            if (!item.piNo || !item.lotNo || !item.yarnCount) return;
-            if (isDefaultItem(item)) return;
-
-            const key = inventoryKey(item.piNo, item.lotNo, item.yarnCount);
-            usage.set(key, (usage.get(key) ?? 0) + toNum(qty));
-        };
-
         rows.forEach((row) => {
+            const scope = getRowScope(row, baseStockByRow);
+
+            const add = (item, qty) => {
+                if (!item.piNo || !item.lotNo || !item.yarnCount) return;
+                if (isDefaultItem(item)) return;
+
+                const key = inventoryKey(item.piNo, item.lotNo, item.yarnCount, scope);
+                usage.set(key, (usage.get(key) ?? 0) + toNum(qty));
+            };
+
             if (orderType === "yarnDyeingOrder") {
                 (row.yarnColors ?? []).forEach((item) => add(item, item.qty));
             } else {
@@ -2547,7 +2634,7 @@ const NewOrder = () => {
         });
 
         return usage;
-    }, [rows, orderType]);
+    }, [rows, orderType, baseStockByRow]);
 
     const compBreakdownObj = useMemo(
         () =>
@@ -2674,8 +2761,8 @@ const NewOrder = () => {
 
             // Defaults and auto-filled lines of the previous order type must not
             // follow the user into the new one (defaults are filled again by the
-            // sync effect when the new order type really has no lots, and the
-            // base order's values are selected again by the prefill effect).
+            // sync effect when a composition of the new order type really has no lots,
+            // and the base order's values are selected again by the prefill effect).
             setRows((prev) => resetPrefilledLines(clearDefaultLotValues(prev)));
 
             if (value === "yarnDyeingOrder") {
@@ -2746,7 +2833,7 @@ const NewOrder = () => {
         const fresh = syncDefaultLots(
             buildRowsFromStyle(styleData),
             orderType,
-            noLotsFound
+            noLotsForRow
         );
 
         // Restored compositions get the base work order's values again
@@ -2759,7 +2846,7 @@ const NewOrder = () => {
         setFormError("");
 
         showNotification("Compositions restored", "success");
-    }, [styleData, orderType, noLotsFound, prefill, activeJobNo, showNotification]);
+    }, [styleData, orderType, noLotsForRow, prefill, activeJobNo, showNotification]);
 
     // Composition-level fields shared by ALL lines of that composition:
     // Price Per Kg, Stich Length, Machine Dia
@@ -2790,7 +2877,10 @@ const NewOrder = () => {
                 i === rowIndex
                     ? {
                         ...row,
-                        lots: [...(row.lots ?? []), defaultLot(newLineInit)],
+                        lots: [
+                            ...(row.lots ?? []),
+                            defaultLot(noLotsForRow(row) ? DEFAULT_LINE_INIT : {}),
+                        ],
                     }
                     : row
             )
@@ -2834,19 +2924,25 @@ const NewOrder = () => {
         setFormError("");
         setLotQtyAlert("");
 
+        // THIS composition's own lot list (its base lots, or the full raw stock)
+        // and its own Y/D batches
+        const targetRow = rows[rowIndex];
+        const inventory = getRowInventory(targetRow, lotsAndCounts, baseStockByRow);
+        const rowYd = getRowYdLots(targetRow);
+
         const updateLot = (lot) => {
             // Knitting: Y/D Batch is independent of Lot. Keep the selected Lot + PI,
             // and fill count/composition from the batch when possible.
             if (field === "ydBatch") {
                 if (!value) return { ...lot, ydBatch: "", yarnComposition: "" };
 
-                const counts = getYdCounts(ydLots, value);
+                const counts = getYdCounts(rowYd, value);
                 const yarnCount = counts.includes(lot.yarnCount)
                     ? lot.yarnCount
                     : counts.length === 1
                         ? counts[0]
                         : "";
-                const compositions = getYdCompositions(ydLots, value, yarnCount);
+                const compositions = getYdCompositions(rowYd, value, yarnCount);
 
                 return {
                     ...lot,
@@ -2862,7 +2958,7 @@ const NewOrder = () => {
 
             // When a Y/D Batch is selected, a new count must be valid for that batch.
             if (lot.ydBatch && field === "yarnCount") {
-                const compositions = getYdCompositions(ydLots, lot.ydBatch, value);
+                const compositions = getYdCompositions(rowYd, lot.ydBatch, value);
 
                 return {
                     ...lot,
@@ -2883,7 +2979,7 @@ const NewOrder = () => {
                     lot,
                     field,
                     value,
-                    filterInventoryByQty(lotsAndCounts, lot.workOrderQty)
+                    filterInventoryByQty(inventory, lot.workOrderQty)
                 );
             }
 
@@ -2942,7 +3038,7 @@ const NewOrder = () => {
                         ...row,
                         yarnColors: [
                             ...(row.yarnColors ?? [defaultYarnColor()]),
-                            defaultYarnColor(newLineInit),
+                            defaultYarnColor(noLotsForRow(row) ? DEFAULT_LINE_INIT : {}),
                         ],
                     }
                     : row
@@ -2992,6 +3088,9 @@ const NewOrder = () => {
         setFormError("");
         setLotQtyAlert("");
 
+        // THIS composition's own lot list (its base lots, or the full raw stock)
+        const inventory = getRowInventory(rows[rowIndex], lotsAndCounts, baseStockByRow);
+
         const updateColor = (color) => {
             // picking a LOT selects its yarn count, yarn composition and PI automatically.
             // Only the stock that can cover this color's qty is used.
@@ -3000,7 +3099,7 @@ const NewOrder = () => {
                     color,
                     field,
                     value,
-                    filterInventoryByQty(lotsAndCounts, color.qty)
+                    filterInventoryByQty(inventory, color.qty)
                 );
             }
 
@@ -3082,16 +3181,19 @@ const NewOrder = () => {
         const isYD = orderType === "yarnDyeingOrder";
         const isCompact = Boolean(rules.compact);
 
-        // Requested qty per PI + Lot + Count (summed over ALL lines / colors)
+        // Requested qty per scope + PI + Lot + Count (summed over ALL lines / colors).
+        // The scope keeps a composition's own base lots apart from the shared raw stock
+        // and from other compositions; each entry remembers which list it is checked against.
         const requestedByBucket = new Map();
 
-        const addRequested = (piNo, lotNo, yarnCount, qty) => {
-            const key = inventoryKey(piNo, lotNo, yarnCount);
+        const addRequested = (piNo, lotNo, yarnCount, qty, scope, inventory) => {
+            const key = inventoryKey(piNo, lotNo, yarnCount, scope);
             const current = requestedByBucket.get(key) ?? {
                 piNo,
                 lotNo,
                 yarnCount,
                 requestedQty: 0,
+                inventory,
             };
 
             current.requestedQty += qty;
@@ -3099,10 +3201,16 @@ const NewOrder = () => {
         };
 
         // Knitting after a yarn dyeing order: requested qty per Y/D batch + count
+        // (a batch's available qty belongs to the batch itself, so it is checked job-wide)
         const requestedByYd = new Map();
 
         for (let i = 0; i < rows.length; i++) {
             const row = rows[i];
+
+            // THIS composition's own lot list and Y/D batches
+            const inventory = getRowInventory(row, lotsAndCounts, baseStockByRow);
+            const scope = getRowScope(row, baseStockByRow);
+            const rowYd = getRowYdLots(row);
 
             if (!row.composition || !row.color) {
                 return fail(
@@ -3134,7 +3242,7 @@ const NewOrder = () => {
 
                 // Yarn composition is required when the list offers one for this lot + count
                 if (
-                    compositionRequired(lot, lotsAndCounts) &&
+                    compositionRequired(lot, inventory) &&
                     !str(lot.yarnComposition)
                 ) {
                     return fail(`Yarn Composition is required for ${where}`);
@@ -3150,14 +3258,21 @@ const NewOrder = () => {
                 }
 
                 // Check the available qty only when this PI really exists in the
-                // list (a PI typed by hand has no balance to compare against).
+                // composition's list (a PI typed by hand has no balance to compare against).
                 if (!usesDefault) {
                     const piNo = String(lot.piNo).trim();
                     const lotNo = String(lot.lotNo).trim();
                     const yarnCount = String(lot.yarnCount).trim();
 
-                    if (hasInventoryEntry(lotsAndCounts, piNo, lotNo, yarnCount)) {
-                        addRequested(piNo, lotNo, yarnCount, toNum(lot.workOrderQty));
+                    if (hasInventoryEntry(inventory, piNo, lotNo, yarnCount)) {
+                        addRequested(
+                            piNo,
+                            lotNo,
+                            yarnCount,
+                            toNum(lot.workOrderQty),
+                            scope,
+                            inventory
+                        );
                     }
                 }
             } else if (!isYD) {
@@ -3198,7 +3313,8 @@ const NewOrder = () => {
                     const usesDefault = isDefaultItem(lot);
                     const skipStock = usesDefault;
 
-                    if (rules.lotNo && !String(lot.lotNo).trim()) {
+                    // A line that uses a Y/D batch does not need a raw lot
+                    if (rules.lotNo && !usesYdBatch && !String(lot.lotNo).trim()) {
                         return fail(`Lot No is required for ${where}`);
                     }
 
@@ -3208,7 +3324,7 @@ const NewOrder = () => {
 
                     // Yarn composition is required when the list (or the Y/D batch) offers one
                     if (
-                        compositionRequired(lot, lotsAndCounts, ydLots) &&
+                        compositionRequired(lot, inventory, rowYd) &&
                         !str(lot.yarnComposition)
                     ) {
                         return fail(`Yarn Composition is required for ${where}`);
@@ -3240,7 +3356,9 @@ const NewOrder = () => {
                             String(lot.piNo).trim(),
                             String(lot.lotNo).trim(),
                             String(lot.yarnCount).trim(),
-                            toNum(lot.workOrderQty)
+                            toNum(lot.workOrderQty),
+                            scope,
+                            inventory
                         );
                     }
                 }
@@ -3278,7 +3396,7 @@ const NewOrder = () => {
 
                     // Yarn composition is required when the list offers one for this lot + count
                     if (
-                        compositionRequired(yarnColor, lotsAndCounts) &&
+                        compositionRequired(yarnColor, inventory) &&
                         !str(yarnColor.yarnComposition)
                     ) {
                         return fail(`Yarn Composition is required for ${where}`);
@@ -3294,7 +3412,9 @@ const NewOrder = () => {
                             String(yarnColor.piNo).trim(),
                             String(yarnColor.lotNo).trim(),
                             String(yarnColor.yarnCount).trim(),
-                            toNum(yarnColor.qty)
+                            toNum(yarnColor.qty),
+                            scope,
+                            inventory
                         );
                     }
                 }
@@ -3324,7 +3444,8 @@ const NewOrder = () => {
         }
 
         // Combined requested qty of every line / color must fit inside the
-        // available qty of that exact PI + Lot + Count.
+        // available qty of that exact PI + Lot + Count of ITS OWN list
+        // (the composition's base lots, or the shared raw stock).
         if (requestedByBucket.size > 0 && isLotsAndCountsLoading) {
             return fail("Available lot quantities are still loading. Please wait and try again.");
         }
@@ -3333,7 +3454,7 @@ const NewOrder = () => {
             const label = `PI ${requested.piNo} / Lot ${requested.lotNo} / Yarn Count ${requested.yarnCount}`;
 
             const availableQty = getAvailableQty(
-                lotsAndCounts,
+                requested.inventory,
                 requested.piNo,
                 requested.lotNo,
                 requested.yarnCount
@@ -3363,9 +3484,11 @@ const NewOrder = () => {
     // ---------------------------------------------------------
     // Submit work order
     // ---------------------------------------------------------
+
     const handleSubmit = async () => {
         // Ref lock blocks double clicks instantly (state is async)
         if (submitLockRef.current || isSaved) return;
+
         if (!validateForm()) return;
 
         if (!styleData) {
@@ -3380,12 +3503,45 @@ const NewOrder = () => {
         try {
             // Common fields for one composition
             const baseComposition = (row) => ({
+                styleRequirementRowId: Number(
+                    row.styleRequirementRowId ?? row.id
+                ),
                 composition: row.composition,
                 color: row.color,
                 orderQty: row.orderQty,
             });
 
+            // Validate every composition before building the payload
+            for (let i = 0; i < rows.length; i++) {
+                const row = rows[i];
+
+                if (!row.composition || !row.color) {
+                    const message = `Composition and Color are required for Composition ${i + 1}`;
+
+                    setFormError(message);
+                    showNotification(message, "error");
+                    return;
+                }
+
+                const styleRowId = row.styleRequirementRowId ?? row.id;
+
+                if (
+                    styleRowId === null ||
+                    styleRowId === undefined ||
+                    String(styleRowId).trim() === "" ||
+                    !Number.isInteger(Number(styleRowId))
+                ) {
+                    const message = `Composition ${i + 1} has no valid style row id. Click "Refresh Items" and try again.`;
+
+                    setFormError(message);
+                    showNotification(message, "error");
+                    return;
+                }
+            }
+
+            // Build compositions payload
             const compositions = rows.flatMap((row) => {
+                // Yarn dyeing order
                 if (orderType === "yarnDyeingOrder") {
                     const yarnColors = (row.yarnColors ?? []).map((yc) => ({
                         color: String(yc.color).trim(),
@@ -3407,8 +3563,9 @@ const NewOrder = () => {
                             yarnCount: "",
                             stichLength: "",
                             machineDia: "",
-                            // composition-level yarn composition + PI = those of the first color
-                            yarnComposition: yarnColors[0]?.yarnComposition ?? "",
+                            // Composition-level yarn composition + PI = those of the first color
+                            yarnComposition:
+                                yarnColors[0]?.yarnComposition ?? "",
                             piNo: yarnColors[0]?.piNo ?? "",
                             yarnColors,
                         },
@@ -3416,7 +3573,7 @@ const NewOrder = () => {
                 }
 
                 // AOP / Dyeing: a single entry per composition, with its PI No
-                // (DEFAULT PI for the default lot / count)
+                // DEFAULT PI for the default lot / count
                 if (getRules(orderType).compact) {
                     const lot = row.lots?.[0] ?? {};
 
@@ -3437,9 +3594,10 @@ const NewOrder = () => {
                     ];
                 }
 
-                // One payload entry per Work Order line. Each line has its own
-                // qty, lot, yarn count, yarn composition and PI; price / stich length / machine
-                // dia are shared from the composition.
+                // One payload entry per Work Order line.
+                // Each line has its own qty, lot, yarn count,
+                // yarn composition and PI.
+                // Price / stich length / machine dia are shared from the composition.
                 return (row.lots ?? []).map((lot) => ({
                     ...baseComposition(row),
                     workOrderQty: lot.workOrderQty,
@@ -3450,12 +3608,14 @@ const NewOrder = () => {
                     piNo: getPiForPayload(lot),
                     stichLength: String(row.stichLength ?? "").trim(),
                     machineDia: String(row.machineDia ?? "").trim(),
-                    ...(orderType === "knittingOrder" && String(lot.ydBatch ?? "").trim()
+                    ...(orderType === "knittingOrder" &&
+                        String(lot.ydBatch ?? "").trim()
                         ? { ydBatch: String(lot.ydBatch).trim() }
                         : {}),
                 }));
             });
 
+            // Final API payload
             const payload = {
                 workOrderPlaceDate: formData.workOrderPlaceDate,
                 workOrderNo: formData.workOrderNo.trim(),
@@ -3466,7 +3626,9 @@ const NewOrder = () => {
                 styleNo: styleData.styleNo,
                 compositions,
             };
+
             console.log(payload, "payload for creating job");
+
             // 30s timeout so a hanging server can never leave the UI stuck
             const response = await axiosPrivate.post(
                 "/api/create-job",
@@ -3475,6 +3637,7 @@ const NewOrder = () => {
             );
 
             const responseType = response.data?.type;
+
             const isSuccess = responseType
                 ? responseType === "success"
                 : true;
@@ -3494,8 +3657,8 @@ const NewOrder = () => {
                         navigate("/dashboard/style-requirement");
                     }, 1500);
                 } else {
-                    // Stay on the page and reload the style + lots so
-                    // previous work order qty and available qty are current.
+                    // Stay on the page and reload the style + lots
+                    // so previous work order qty and available qty are current.
                     setReloadKey((prev) => prev + 1);
                 }
             } else {
@@ -3512,7 +3675,7 @@ const NewOrder = () => {
                 error?.code === "ECONNABORTED"
                     ? "Request timed out. Please check the order list before trying again."
                     : error?.response?.data?.message ||
-                      "Failed to create order. Please try again.";
+                    "Failed to create order. Please try again.";
 
             setFormError(message);
             showNotification(message, "error");
@@ -3522,6 +3685,7 @@ const NewOrder = () => {
         }
     };
 
+
     const handleCancel = () => navigate(-1);
 
     const currentRules = getRules(orderType);
@@ -3530,21 +3694,43 @@ const NewOrder = () => {
 
     const totalRequireQty = styleTotals.totalRequireQty.toFixed(2);
 
-    // The lot list is limited to the job's base work order (first knitting / yarn dyeing order)
-    const isLimitedToBase =
-        Boolean(orderType) &&
-        lotSource.restricted &&
-        lotSource.key === `${activeJobNo}|${orderType}`;
-
-    const baseOrderLabel = getOrderTypeLabel(lotSource.baseOrderType);
     const currentOrderLabel = getOrderTypeLabel(orderType);
 
-    const restrictedNote = isLimitedToBase
-        ? `Limited to the ${baseOrderLabel} work order's lots. Available qty = ${baseOrderLabel} qty minus qty already used by earlier ${currentOrderLabel} work orders.`
-        : "";
+    // Compositions that already have a base work order (their lots are limited to it)
+    const restrictedIdx = rows
+        .map((row, index) => (isRowRestricted(row, baseStockByRow) ? index + 1 : null))
+        .filter(Boolean);
+
+    // Label of the base order type(s) of the restricted compositions
+    const restrictedBaseLabels = [
+        ...new Set(
+            rows
+                .filter((row) => isRowRestricted(row, baseStockByRow))
+                .map((row) => getOrderTypeLabel(baseTypeByRow[rowKey(row)]))
+                .filter(Boolean)
+        ),
+    ];
+
+    const restrictedBaseLabelText = restrictedBaseLabels.join(" / ");
+
+    // Note shown on ONE composition's board
+    const getRestrictedNote = (row) => {
+        if (!isRowRestricted(row, baseStockByRow)) return "";
+
+        const baseLabel = getOrderTypeLabel(baseTypeByRow[rowKey(row)]) || "base";
+
+        return `Limited to this composition's ${baseLabel} work order lots. Available qty = ${baseLabel} qty minus qty already used by earlier ${currentOrderLabel} work orders.`;
+    };
 
     // Name of the work order the values were taken from
-    const prefillSourceLabel = getOrderTypeLabel(prefill.sourceOrderType);
+    const prefillSourceLabels = [
+        ...new Set(
+            prefill.rows
+                .map((item) => getOrderTypeLabel(item.sourceOrderType ?? prefill.sourceOrderType))
+                .filter(Boolean)
+        ),
+    ];
+    const prefillSourceLabel = prefillSourceLabels.join(" / ");
 
     const toastElement = showToast ? (
         <Toast
@@ -4184,32 +4370,34 @@ const NewOrder = () => {
                                 }
                             >
                                 <div className="space-y-5">
-                                    {/* The job already has a base work order: lots are limited to it */}
-                                    {isLimitedToBase && (
+                                    {/* Some compositions already have a base work order: only THEY are limited to it */}
+                                    {orderType && restrictedIdx.length > 0 && (
                                         <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-800">
                                             <AlertCircle size={14} className="mt-0.5 shrink-0" />
                                             <p>
-                                                A <span className="font-semibold">{baseOrderLabel}</span> work
-                                                order was created first for this job, so only its lots, yarn
-                                                counts, yarn compositions and PI numbers can be selected. The available qty of a
-                                                lot is the {baseOrderLabel} qty minus what earlier{" "}
-                                                {currentOrderLabel} work orders already used, and your selected
-                                                qty is deducted from it.
+                                                Composition {restrictedIdx.join(", ")} already{" "}
+                                                {restrictedIdx.length === 1 ? "has" : "have"} a{" "}
+                                                <span className="font-semibold">{restrictedBaseLabelText}</span>{" "}
+                                                work order, so only their own lots, yarn counts, yarn
+                                                compositions and PI numbers can be selected. The available qty of
+                                                a lot is that base qty minus what earlier {currentOrderLabel} work
+                                                orders already used, and your selected qty is deducted from it.
+                                                Other compositions use the full yarn stock.
                                                 {orderType === "knittingOrder" &&
-                                                    lotSource.baseOrderType === "yarnDyeingOrder" &&
+                                                    Object.values(baseTypeByRow).includes("yarnDyeingOrder") &&
                                                     " Pick the Y/D batch on each line."}
                                             </p>
                                         </div>
                                     )}
 
-                                    {/* Auto-fill info: values taken from the job's base work order */}
+                                    {/* Auto-fill info: values taken from the compositions' base work orders */}
                                     {prefilledLineCount > 0 && prefillSourceLabel && (
                                         <div className="flex items-start gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2.5 text-xs text-indigo-800">
                                             <Sparkles size={14} className="mt-0.5 shrink-0" />
                                             <p>
                                                 Lot, yarn count, yarn composition, PI No and qty were selected automatically from the{" "}
                                                 <span className="font-semibold">{prefillSourceLabel}</span>{" "}
-                                                work order already created for this job. Review them and change
+                                                work order already created for these compositions. Review them and change
                                                 anything you need before saving.
                                             </p>
                                         </div>
@@ -4240,9 +4428,23 @@ const NewOrder = () => {
                                         const colorList =
                                             styleRow.yarnColors ?? [defaultYarnColor()];
 
+                                        // THIS composition's own lot source:
+                                        //  - it has a base work order -> only its own base lots
+                                        //  - otherwise               -> the full raw yarn stock
+                                        const rowInventory = getRowInventory(
+                                            styleRow,
+                                            lotsAndCounts,
+                                            baseStockByRow
+                                        );
+                                        const rowScope = getRowScope(styleRow, baseStockByRow);
+                                        const rowRestricted = isRowRestricted(styleRow, baseStockByRow);
+                                        const rowNoLots = noLotsForRow(styleRow);
+                                        const rowYdLots = getRowYdLots(styleRow);
+                                        const rowBaseLabel =
+                                            getOrderTypeLabel(baseTypeByRow[rowKey(styleRow)]) || "base";
 
                                         // AOP / Dyeing: the lots / counts / compositions / PIs of the list
-                                        // (full stock the first time, otherwise the base order's lots).
+                                        // (full stock, or this composition's own base lots).
                                         // QTY FILTER: only stock whose available qty is the typed
                                         // Work Order Qty or more is offered.
                                         // Lot is picked first: its yarn count, yarn composition and PI are selected automatically.
@@ -4250,13 +4452,13 @@ const NewOrder = () => {
                                         const compactNeedQty = toNum(compactQty);
 
                                         const compactStock = isCompact
-                                            ? filterInventoryByQty(lotsAndCounts, compactQty)
+                                            ? filterInventoryByQty(rowInventory, compactQty)
                                             : [];
 
                                         const compactFilterActive =
                                             isCompact &&
                                             compactNeedQty > 0 &&
-                                            lotsAndCounts.length > 0 &&
+                                            rowInventory.length > 0 &&
                                             !isLotsAndCountsLoading;
 
                                         const chosenCompactLot = String(lotList[0]?.lotNo ?? "").trim();
@@ -4283,7 +4485,7 @@ const NewOrder = () => {
 
                                         const compactCompositionRequired =
                                             isCompact &&
-                                            compositionRequired(lotList[0] ?? {}, lotsAndCounts);
+                                            compositionRequired(lotList[0] ?? {}, rowInventory);
 
                                         // PIs of the chosen lot + count (balance attached)
                                         const compactPiOptions = isCompact
@@ -4356,6 +4558,12 @@ const NewOrder = () => {
                                                                 {styleRow.additional && (
                                                                     <span className="rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
                                                                         + {styleRow.additional}
+                                                                    </span>
+                                                                )}
+
+                                                                {orderType && rowRestricted && (
+                                                                    <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
+                                                                        Base: {rowBaseLabel}
                                                                     </span>
                                                                 )}
 
@@ -4451,9 +4659,9 @@ const NewOrder = () => {
                                                                     <p className="mt-0.5 text-xs text-slate-500">
                                                                         {isLotsAndCountsLoading
                                                                             ? "Loading yarn lots for this job..."
-                                                                            : isLimitedToBase
-                                                                                ? `Limited to the ${baseOrderLabel} work order's lots. Available qty = ${baseOrderLabel} qty minus qty already used by earlier ${currentOrderLabel} work orders.`
-                                                                                : lotsAndCounts.length > 0
+                                                                            : rowRestricted
+                                                                                ? `Limited to this composition's ${rowBaseLabel} work order lots. Available qty = ${rowBaseLabel} qty minus qty already used by earlier ${currentOrderLabel} work orders.`
+                                                                                : rowInventory.length > 0
                                                                                     ? "One set of details for this composition. Type the Work Order Qty first: only lots, counts, compositions and PIs with that qty or more available are shown. Pick the yarn lot next: its yarn count, yarn composition and PI No are selected automatically."
                                                                                     : "No yarn lot found in the yarn stock."}
                                                                     </p>
@@ -4571,6 +4779,7 @@ const NewOrder = () => {
                                                                     options={compactPiOptions}
                                                                     loading={isLotsAndCountsLoading}
                                                                     usage={bucketUsage}
+                                                                    scope={rowScope}
                                                                     onChange={(value) =>
                                                                         handleLotChange(index, 0, "piNo", value)
                                                                     }
@@ -4691,13 +4900,14 @@ const NewOrder = () => {
                                                                 items={isYarnDyeing ? colorList : lotList}
                                                                 isYarnDyeing={isYarnDyeing}
                                                                 unitPrice={styleRow.unitPrice}
-                                                                inventory={lotsAndCounts}
+                                                                inventory={rowInventory}
                                                                 loading={isLotsAndCountsLoading}
                                                                 usage={bucketUsage}
-                                                                noLots={noLotsFound}
-                                                                restrictedNote={restrictedNote}
+                                                                scope={rowScope}
+                                                                noLots={rowNoLots}
+                                                                restrictedNote={getRestrictedNote(styleRow)}
                                                                 showYdBatch={orderType === "knittingOrder"}
-                                                                ydLots={ydLots}
+                                                                ydLots={rowYdLots}
                                                                 ydBatchLoading={isLotsAndCountsLoading}
                                                                 onAdd={() =>
                                                                     isYarnDyeing
@@ -4864,7 +5074,6 @@ const NewOrder = () => {
                             ) : (
                                 <Save size={15} />
                             )}
-
                             {isSubmitting
                                 ? "Saving..."
                                 : isSaved
@@ -4926,5 +5135,4 @@ const NewOrder = () => {
         </DashboardLayout>
     );
 };
-
 export default NewOrder;

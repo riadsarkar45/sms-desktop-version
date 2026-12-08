@@ -746,7 +746,7 @@ export default function Summary() {
                                 <Link to={"/dashboard/style/reconciliation"}>
                                     <button className="flex font-semibold items-center justify-center h-9 bg-white border border-gray-300 rounded-md hover:bg-gray-50 transition-colors shadow-sm p-2" title="RECONCIALATION">
                                         <Pen size={20} className="text-gray-600" />
-                                        MAKE YOUR RECONCIALATION
+                                        MAKE YOUR RECONCILIATION
                                     </button>
                                 </Link>
                         )

@@ -76,7 +76,7 @@ const PAGE_TITLES = {
   "/dashboard/home": "Dashboard",
   "/dashboard/system-monitor": "System Monitor",
 
-  
+
   "/dashboard/yarn": "Yarn Purchase",
   "/dashboard/spinning-yarn-movement": "Yarn Movement Spinning",
   "/dashboard/yarn/movement": "Raw Yarn Movement",
@@ -236,11 +236,10 @@ const RibbonItem = ({ item, active, onClick }) => {
                 flex-col items-center justify-center gap-2
                 rounded-lg px-3 py-3 text-center
                 transition-all duration-150
-                ${
-                  active
-                    ? "bg-slate-800/80 text-white shadow-md"
-                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-950"
-                }
+                ${active
+          ? "bg-slate-800/80 text-white shadow-md"
+          : "text-slate-600 hover:bg-slate-100 hover:text-slate-950"
+        }
             `}
     >
       <Icon size={21} strokeWidth={1.8} />
@@ -617,7 +616,7 @@ export default function Sidebar() {
   // ----------------------------------------------
 
   const yarnItems = [
-    
+
     {
       label: "Yarn Purchase",
       path: "/dashboard/yarn",
@@ -705,31 +704,8 @@ export default function Sidebar() {
     },
   ];
 
-  const fixedAssetItems = [
-    {
-      label: "Asset Summary",
-      path: "/dashboard/asset-summary",
-      icon: Building2,
-    },
-    {
-      label: "Asset Movement",
-      path: "/dashboard/asset-movement",
-      icon: ArrowLeftRight,
-    },
-  ];
 
-  const contractItems = [
-    {
-      label: "Contract Manu. Bill",
-      path: "/dashboard/contract-billing",
-      icon: Wallet,
-    },
-    {
-      label: "Partial Process Control",
-      path: "/dashboard/sewing-contract",
-      icon: Factory,
-    },
-  ];
+  
 
   const userItems = [
     {
@@ -756,21 +732,21 @@ export default function Sidebar() {
   ].filter((item) => sections.workOrders?.[item.permission] === true);
 
   const debitNoteItems = [
-    {
-      label: "Create Debit Note",
-      path: "/dashboard/debit-note",
-      icon: FilePlus,
-    },
-    {
-      label: "Debit Note Lists",
-      path: "/dashboard/debit-note/list",
-      icon: FileSpreadsheet,
-    },
-    {
-      label: "Requested Debit Notes",
-      path: "/dashboard/debit-note/requested",
-      icon: ClipboardList,
-    },
+    // {
+    //   label: "Create Debit Note",
+    //   path: "/dashboard/debit-note",
+    //   icon: FilePlus,
+    // },
+    // {
+    //   label: "Debit Note Lists",
+    //   path: "/dashboard/debit-note/list",
+    //   icon: FileSpreadsheet,
+    // },
+    // {
+    //   label: "Requested Debit Notes",
+    //   path: "/dashboard/debit-note/requested",
+    //   icon: ClipboardList,
+    // },
   ];
 
   const movementItems = [
@@ -798,7 +774,7 @@ export default function Sidebar() {
       permission: "yarnDyeingOrder",
       icon: ModernThreadIcon,
     },
-    
+
   ].filter((item) => sections.movementBilling?.[item.permission] === true);
 
   const otherMovementItems = [
@@ -824,41 +800,80 @@ export default function Sidebar() {
     },
   ];
 
-    const misItems = sections.mis
+  const misItems = sections.mis
     ? [
       {
-      label: "Master Lc / Sales-Contract",
-      path: "/dashboard/master-lc",
-      icon: DollarSign,
-    },
+        label: "Master Lc / Sales-Contract",
+        path: "/dashboard/master-lc",
+        icon: DollarSign,
+      },
       {
-      label: "Quarterly Balance",
-      path: "/dashboard/quarterly-balance",
-      permission: "knittingOrder",
-      icon: ClipboardCheck,
-    },  
+        label: "Quarterly Balance",
+        path: "/dashboard/quarterly-balance",
+        permission: "knittingOrder",
+        icon: ClipboardCheck,
+      },
       {
-          label: "At A Glance (Stock)",
-          path: "/dashboard/mis/glance",
-          icon: ChartNoAxesCombined,
-        },
-        {
-          label: "Party Stock",
-          path: "/dashboard/mis/party-stock",
-          icon: Building,
-        },
-        {
-          label: "Daily Transaction",
-          path: "/dashboard/mis/daily-transaction",
-          icon: Move3D,
-        },
-        // NEW
-        {
-          label: "In-Transit",
-          path: "/dashboard/in-transit",
-          icon: Truck,
-        },
-      ]
+        label: "At A Glance (Stock)",
+        path: "/dashboard/mis/glance",
+        icon: ChartNoAxesCombined,
+      },
+      {
+        label: "Party Stock",
+        path: "/dashboard/mis/party-stock",
+        icon: Building,
+      },
+      {
+        label: "Daily Transaction",
+        path: "/dashboard/mis/daily-transaction",
+        icon: Move3D,
+      },
+      // NEW
+      {
+        label: "In-Transit",
+        path: "/dashboard/in-transit",
+        icon: Truck,
+      },
+    ]
+    : [];
+  const auditTasks = sections.mis
+    ? [
+      {
+        label: "Contract Manu. Bill",
+        path: "/dashboard/contract-billing",
+        icon: Wallet,
+      },
+      {
+        label: "Partial Process Control",
+        path: "/dashboard/sewing-contract",
+        icon: Factory,
+      },
+      {
+        label: "Asset Summary",
+        path: "/dashboard/asset-summary",
+        icon: Building2,
+      },
+      {
+        label: "Asset Movement",
+        path: "/dashboard/asset-movement",
+        icon: ArrowLeftRight,
+      },
+      {
+        label: "Create Debit Note",
+        path: "/dashboard/debit-note",
+        icon: FilePlus,
+      },
+      {
+        label: "Debit Note Lists",
+        path: "/dashboard/debit-note/list",
+        icon: FileSpreadsheet,
+      },
+      {
+        label: "Requested Debit Notes",
+        path: "/dashboard/debit-note/requested",
+        icon: ClipboardList,
+      },
+    ]
     : [];
 
   // ----------------------------------------------
@@ -898,7 +913,7 @@ export default function Sidebar() {
       path: "/dashboard/style-requirement",
       permission: sections.styleRequirements?.bookingView === true,
     },
-    
+
     {
       id: "compare-stock",
       label: "Compare Stock",
@@ -919,18 +934,7 @@ export default function Sidebar() {
       icon: Factory,
       items: productionItems,
     },
-    {
-      id: "asset-info",
-      label: "Asset Info",
-      icon: Building2,
-      items: fixedAssetItems,
-    },
-    {
-      id: "contractual",
-      label: "Contractual",
-      icon: Wallet,
-      items: contractItems,
-    },
+    
     {
       id: "users",
       label: "Users",
@@ -970,8 +974,15 @@ export default function Sidebar() {
     {
       id: "mis",
       label: "MIS",
-      icon: ChartNoAxesCombined,
+      icon: Move3D,
       items: misItems,
+      permission: Boolean(sections.mis),
+    },
+    {
+      id: "auditTasks",
+      label: "Audit Tasks",
+      icon: Move3D,
+      items: auditTasks,
       permission: Boolean(sections.mis),
     },
   ].filter((group) => group.permission !== false);
@@ -1046,8 +1057,8 @@ export default function Sidebar() {
     "/dashboard/daily-production/finishing": "Finishing Production",
     "/dashboard/daily-production/export": "Export Production",
 
-    "/dashboard/asset-summary": "Asset Summary",
-    "/dashboard/asset-movement": "Asset Movement",
+    "/dashboard/asset-summary": "Fix Asset Summary",
+    "/dashboard/asset-movement": "Fix Asset Movement",
 
     "/dashboard/contract-billing": "Contract Manu. Bill",
     "/dashboard/sewing-contract": "Partial Process Control",
@@ -1293,11 +1304,10 @@ export default function Sidebar() {
                                         border-b-2 px-3 py-3
                                         text-xs font-bold
                                         transition-all
-                                        ${
-                                          active
-                                            ? "border-slate-950 bg-slate-50 text-slate-950"
-                                            : "border-transparent text-slate-500 hover:bg-slate-50 hover:text-slate-950"
-                                        }
+                                        ${active
+                      ? "border-slate-950 bg-slate-50 text-slate-950"
+                      : "border-transparent text-slate-500 hover:bg-slate-50 hover:text-slate-950"
+                    }
                                     `}
                 >
                   <Icon size={15} />
@@ -1307,9 +1317,8 @@ export default function Sidebar() {
                   {(group.items?.length > 0 || group.groups?.length > 0) && (
                     <ChevronDown
                       size={13}
-                      className={`transition-transform ${
-                        active && isRibbonOpen ? "rotate-180" : ""
-                      }`}
+                      className={`transition-transform ${active && isRibbonOpen ? "rotate-180" : ""
+                        }`}
                     />
                   )}
                 </button>
@@ -1359,11 +1368,10 @@ export default function Sidebar() {
                                         rounded-t-lg border border-b-0
                                         px-3 py-1.5 text-xs font-semibold
                                         transition-colors
-                                        ${
-                                          isActive
-                                            ? "border-slate-200 bg-[#f5f6f8] text-slate-950"
-                                            : "border-transparent text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
-                                        }
+                                        ${isActive
+                      ? "border-slate-200 bg-[#f5f6f8] text-slate-950"
+                      : "border-transparent text-slate-500 hover:bg-slate-200/70 hover:text-slate-900"
+                    }
                                     `}
                   style={{
                     minWidth: 110,
@@ -1373,7 +1381,7 @@ export default function Sidebar() {
                   {isHome && <LayoutDashboard size={13} className="shrink-0" />}
 
                   <span className="truncate">{getPageTitle(tab.key)}</span>
-
+                  {/* <FolderPlusCorner /> */}
                   {!isHome && (
                     <button
                       type="button"
@@ -1384,11 +1392,10 @@ export default function Sidebar() {
                                                 ml-auto shrink-0 rounded p-0.5
                                                 text-slate-400 transition
                                                 hover:bg-slate-300 hover:text-slate-900
-                                                ${
-                                                  isActive
-                                                    ? "opacity-100"
-                                                    : "opacity-0 group-hover:opacity-100"
-                                                }
+                                                ${isActive
+                          ? "opacity-100"
+                          : "opacity-0 group-hover:opacity-100"
+                        }
                                             `}
                     >
                       <X size={12} />
@@ -1435,11 +1442,10 @@ export default function Sidebar() {
                                             flex w-full items-center gap-3
                                             rounded-lg px-3 py-3 text-left
                                             text-sm font-semibold
-                                            ${
-                                              selectedGroup === group.id
-                                                ? "bg-slate-800/80 text-white"
-                                                : "text-slate-700 hover:bg-slate-100"
-                                            }
+                                            ${selectedGroup === group.id
+                        ? "bg-slate-800/80 text-white"
+                        : "text-slate-700 hover:bg-slate-100"
+                      }
                                         `}
                   >
                     <Icon size={18} />
@@ -1517,11 +1523,10 @@ export default function Sidebar() {
                 title={isRibbonPinned ? "Unpin ribbon" : "Pin ribbon"}
                 className={`
                                     rounded-lg p-2 transition
-                                    ${
-                                      isRibbonPinned
-                                        ? "bg-slate-800/80 text-white"
-                                        : "text-slate-500 hover:bg-slate-100"
-                                    }
+                                    ${isRibbonPinned
+                    ? "bg-slate-800/80 text-white"
+                    : "text-slate-500 hover:bg-slate-100"
+                  }
                                 `}
               >
                 {isRibbonPinned ? <Pin size={17} /> : <PinOff size={17} />}

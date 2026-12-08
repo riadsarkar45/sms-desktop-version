@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState, useMemo, useRef, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { RefreshCcw, AlignJustify, ListFilter, X, Edit3, Save, XCircle, CloudCog, Download, ChevronDown, Search, Filter } from 'lucide-react';
+import { RefreshCcw, AlignJustify, ListFilter, X, Edit3, Save, XCircle, CloudCog, Download, ChevronDown, Search, Filter, TimelineIcon } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import UseUserRoles from '../../hooks/all-users/UseUserRoles';
 import useAxiosPrivate from '../../hooks/UseAxiosPrivate';
@@ -1650,14 +1650,24 @@ const Reconciliation = () => {
                         </button>
 
                         <div className="relative">
-                            <button
-                                type="button"
-                                onClick={() => setMonthFilterOpen(o => !o)}
-                                className={`inline-flex items-center gap-2 px-4 py-2 border border-[#47637a] rounded-lg shadow-sm text-sm font-medium transition-colors ${monthFilter !== "ALL" ? "bg-blue-50 text-blue-900" : "bg-white text-slate-700 hover:bg-slate-50"}`}
-                            >
-                                <ListFilter size={16} />
-                                {monthFilter === "ALL" ? "All Months" : formatMonthLabel(monthFilter)}
-                            </button>
+                            <div className="flex items-center gap-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setMonthFilterOpen(o => !o)}
+                                    className={`inline-flex items-center gap-2 px-4 py-2 border border-[#47637a] rounded-lg shadow-sm text-sm font-medium transition-colors ${monthFilter !== "ALL" ? "bg-blue-50 text-blue-900" : "bg-white text-slate-700 hover:bg-slate-50"}`}
+                                >
+                                    <ListFilter size={16} />
+                                    {monthFilter === "ALL" ? "All Months" : formatMonthLabel(monthFilter)}
+                                </button>
+                                <button
+                                    type="button"
+                                    // onClick={() => setMonthFilterOpen(o => !o)}
+                                    className={`inline-flex items-center gap-2 px-4 py-2 border border-[#47637a] rounded-lg shadow-sm text-sm font-medium transition-colors ${monthFilter !== "ALL" ? "bg-blue-50 text-blue-900" : "bg-white text-slate-700 hover:bg-slate-50"}`}
+                                >
+                                    <TimelineIcon size={16} />
+                                    {reportData?.totalMs}
+                                </button>
+                            </div>
                             {monthFilterOpen && (
                                 <div className="absolute top-full mt-2 left-0 w-56 bg-white rounded-lg shadow-xl ring-1 ring-black/20 z-[100] overflow-hidden" onClick={(e) => e.stopPropagation()}>
                                     <div className="max-h-64 overflow-y-auto py-1">

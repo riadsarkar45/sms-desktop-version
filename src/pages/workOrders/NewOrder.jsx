@@ -662,7 +662,7 @@ const SectionCard = ({
   </section>
 );
 const SELECT_CLASS =
-  "h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:bg-slate-100";
+  "h-9 w-full rounded-md border border-slate-200 bg-white px-2.5 text-sm text-slate-800 outline-none transition focus:border-indigo-500 focus:ring-1 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:bg-slate-100";
 const JobLotSelect = ({
   label,
   value,
@@ -677,7 +677,7 @@ const JobLotSelect = ({
     value && !options.includes(value) ? [...options, value] : options;
   return (
     <div className="min-w-0">
-      <label className="mb-1.5 block text-xs font-medium text-slate-600">
+      <label className="mb-1 block text-[11px] font-medium text-slate-600">
         {label} {required && <span className="text-red-500">*</span>}
       </label>
       <select
@@ -716,7 +716,7 @@ const CompactPiField = ({ item, options, loading, usage, scope = "", onChange })
   const isOver = availableQty !== null && usedQty > availableQty;
   return (
     <div className="min-w-0">
-      <label className="mb-1.5 block text-xs font-medium text-slate-600">
+      <label className="mb-1 block text-[11px] font-medium text-slate-600">
         PI No <span className="text-red-500">*</span>
       </label>
       {shownOptions.length > 0 ? (
@@ -751,12 +751,12 @@ const CompactPiField = ({ item, options, loading, usage, scope = "", onChange })
       )}
       {availableQty !== null && (
         <p
-          className={`mt-1 text-[11px] ${isOver ? "font-medium text-red-600" : "text-slate-500"}`}
+          className={`mt-0.5 text-[10px] ${isOver ? "font-medium text-red-600" : "text-slate-500"}`}
         >
           {isOver
             ? `Over by ${formatKg(usedQty - availableQty)} KG. `
             : ""}
-          {formatKg(usedQty)} of {formatKg(availableQty)} KG used in this order
+          {formatKg(usedQty)} of {formatKg(availableQty)} KG used
         </p>
       )}
     </div>
@@ -896,7 +896,7 @@ const LotCountPiFields = ({
       {isFiltered && !loading && (
         <div className="col-span-2 min-w-0">
           <p
-            className={`flex items-center gap-1 text-[11px] font-medium ${nothingFits ? "text-red-600" : "text-indigo-600"}`}
+            className={`flex items-center gap-1 text-[10px] font-medium ${nothingFits ? "text-red-600" : "text-indigo-600"}`}
           >
             {nothingFits ? (
               <AlertCircle size={12} className="shrink-0" />
@@ -910,7 +910,7 @@ const LotCountPiFields = ({
         </div>
       )}
       <div className="min-w-0">
-        <label className="mb-1.5 block text-xs font-medium text-slate-600">
+        <label className="mb-1 block text-[11px] font-medium text-slate-600">
           Lot No {!hasYd && <span className="text-red-500">*</span>}
         </label>
         <select
@@ -931,7 +931,7 @@ const LotCountPiFields = ({
       </div>
       {showYdBatch && (
         <div className="min-w-0">
-          <label className="mb-1.5 block text-xs font-medium text-slate-600">
+          <label className="mb-1 block text-[11px] font-medium text-slate-600">
             Y/D Batch <span className="text-slate-400">(Optional)</span>
           </label>
           <select
@@ -959,7 +959,7 @@ const LotCountPiFields = ({
         </div>
       )}
       <div className={showYdBatch ? "col-span-2 min-w-0" : "min-w-0"}>
-        <label className="mb-1.5 block text-xs font-medium text-slate-600">
+        <label className="mb-1 block text-[11px] font-medium text-slate-600">
           Yarn Count <span className="text-red-500">*</span>
         </label>
         <select
@@ -979,7 +979,7 @@ const LotCountPiFields = ({
         </select>
       </div>
       <div className="col-span-2 min-w-0">
-        <label className="mb-1.5 block text-xs font-medium text-slate-600">
+        <label className="mb-1 block text-[11px] font-medium text-slate-600">
           Yarn Composition{" "}
           {compositionIsRequired && <span className="text-red-500">*</span>}
         </label>
@@ -1017,7 +1017,7 @@ const LotCountPiFields = ({
         )}
       </div>
       <div className="col-span-2 min-w-0">
-        <label className="mb-1.5 block text-xs font-medium text-slate-600">
+        <label className="mb-1 block text-[11px] font-medium text-slate-600">
           PI No {!hasYd && <span className="text-red-500">*</span>}
         </label>
         {isDefault ? (
@@ -1053,25 +1053,25 @@ const LotCountPiFields = ({
           </select>
         )}
         {noMatch && (
-          <p className="mt-1 text-[11px] font-medium text-amber-600">
+          <p className="mt-1 text-[10px] font-medium text-amber-600">
             This PI has no available qty for the selected Lot + Count.
           </p>
         )}
         {availableQty !== null && (
-          <div className="mt-2">
-            <div className="h-1.5 overflow-hidden rounded-full bg-slate-100">
+          <div className="mt-1.5">
+            <div className="h-1 overflow-hidden rounded-full bg-slate-100">
               <div
                 className={`h-full rounded-full transition-all ${isOver ? "bg-red-500" : usedPercent > 85 ? "bg-amber-500" : "bg-emerald-500"}`}
                 style={{ width: `${usedPercent}%` }}
               />
             </div>
             <p
-              className={`mt-1 text-[11px] ${isOver ? "font-medium text-red-600" : "text-slate-500"}`}
+              className={`mt-0.5 text-[10px] ${isOver ? "font-medium text-red-600" : "text-slate-500"}`}
             >
               {isOver
                 ? `Over by ${formatKg(usedQty - availableQty)} KG. `
                 : ""}
-              {formatKg(usedQty)} of {formatKg(availableQty)} KG used in this order
+              {formatKg(usedQty)} of {formatKg(availableQty)} KG used
             </p>
           </div>
         )}
@@ -1105,7 +1105,7 @@ const IconButton = ({ title, onClick, disabled, danger, children }) => (
     aria-label={title}
     onClick={onClick}
     disabled={disabled}
-    className={`flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-400 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 disabled:cursor-not-allowed disabled:opacity-50 ${danger
+    className={`flex h-6 w-6 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-400 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 disabled:cursor-not-allowed disabled:opacity-50 ${danger
       ? "hover:border-red-200 hover:bg-red-50 hover:text-red-600"
       : "hover:border-slate-300 hover:bg-slate-100 hover:text-slate-800"
       }`}
@@ -1127,49 +1127,49 @@ const LineCard = ({
   const accentIndex = Math.max(0, position - 1) % CARD_ACCENTS.length;
   return (
     <div
-      className={`flex flex-col rounded-xl border bg-white transition hover:shadow-md ${isMain
+      className={`flex flex-col rounded-lg border bg-white transition hover:shadow-md ${isMain
         ? "border-indigo-200 bg-gradient-to-b from-indigo-50/70 to-white shadow-sm ring-1 ring-indigo-100"
         : `border-slate-200 border-l-4 ${CARD_ACCENTS[accentIndex]}`
         }`}
     >
-      <div className="flex items-center justify-between gap-2 px-3.5 pt-3">
+      <div className="flex items-center justify-between gap-2 px-3 pt-2.5">
         <div className="flex items-center gap-2">
           <span
-            className={`inline-flex h-6 min-w-[1.5rem] items-center justify-center rounded-md px-1.5 text-xs font-bold ${isMain
+            className={`inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-md px-1 text-[10px] font-bold ${isMain
               ? "bg-indigo-600 text-white"
               : BADGE_ACCENTS[accentIndex]
               }`}
           >
             {position}
           </span>
-          <span className="text-xs font-semibold text-slate-700">
+          <span className="text-[11px] font-semibold text-slate-700">
             {isMain ? `${label} (main)` : label}
           </span>
           {isPrefilled && (
-            <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">
-              <Sparkles size={10} />
-              Auto-filled
+            <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[9px] font-semibold text-indigo-700">
+              <Sparkles size={8} />
+              Auto
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <IconButton
             title="Duplicate with same lot, count, composition and PI"
             onClick={onDuplicate}
           >
-            <Copy size={13} />
+            <Copy size={11} />
           </IconButton>
           {canRemove && (
             <IconButton title="Remove" onClick={onRemove} danger>
-              <X size={14} />
+              <X size={12} />
             </IconButton>
           )}
         </div>
       </div>
-      <div className="grid grid-cols-2 gap-3 px-3.5 pb-3 pt-3">
+      <div className="grid grid-cols-2 gap-2.5 px-3 pb-2.5 pt-2.5">
         {children}
       </div>
-      <div className="mt-auto flex items-center justify-between rounded-b-xl border-t border-slate-100 bg-slate-50/70 px-3.5 py-2 text-[11px] text-slate-500">
+      <div className="mt-auto flex items-center justify-between rounded-b-lg border-t border-slate-100 bg-slate-50/70 px-3 py-1.5 text-[10px] text-slate-500">
         <span>Line amount</span>
         <span className="font-semibold tabular-nums text-slate-800">
           {formatMoney(amount)} BDT
@@ -1283,8 +1283,8 @@ const LinesBoard = ({
   );
   const [mainItem, ...extraItems] = items;
   return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+    <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h5 className="text-sm font-semibold text-slate-800">
             {isYarnDyeing
@@ -1292,35 +1292,34 @@ const LinesBoard = ({
               : "Lots, yarn counts and quantities"}
           </h5>
           {restrictedNote && (
-            <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-indigo-600">
-              <Sparkles size={12} className="shrink-0" />
+            <p className="mt-1 flex items-center gap-1 text-[10px] font-medium text-indigo-600">
+              <Sparkles size={10} className="shrink-0" />
               {restrictedNote}
             </p>
           )}
           {noLots && (
-            <p className="mt-1 flex items-center gap-1 text-[11px] font-medium text-amber-600">
-              <AlertCircle size={12} className="shrink-0" />
-              No lot or yarn count found for this composition. {DEFAULT_LOT},{" "}
-              {DEFAULT_COUNT} and {DEFAULT_PI} are used.
+            <p className="mt-1 flex items-center gap-1 text-[10px] font-medium text-amber-600">
+              <AlertCircle size={10} className="shrink-0" />
+              No lot or yarn count found. Using defaults.
             </p>
           )}
         </div>
         <div className="flex items-center gap-2">
-          <span className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-600">
+          <span className="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600">
             {items.length} {items.length === 1 ? label.toLowerCase() : `${label.toLowerCase()}s`}
           </span>
           <button
             type="button"
             onClick={onAdd}
-            className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 active:scale-[0.98]"
+            className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-2.5 py-1 text-[11px] font-semibold text-white shadow-sm transition hover:bg-indigo-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 active:scale-[0.98]"
           >
-            <Plus size={14} />
+            <Plus size={12} />
             Add {label.toLowerCase()}
           </button>
         </div>
       </div>
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-stretch">
-        <div className="w-full shrink-0 lg:w-[320px]">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-stretch">
+        <div className="w-full shrink-0 lg:w-[280px]">
           <LineCard
             position={1}
             label={label}
@@ -1336,14 +1335,14 @@ const LinesBoard = ({
         </div>
         <div
           ref={railRef}
-          className="flex min-w-0 flex-1 snap-x snap-mandatory gap-3 overflow-x-auto pb-2 [scrollbar-width:thin]"
+          className="flex min-w-0 flex-1 snap-x snap-mandatory gap-2.5 overflow-x-auto pb-1.5 [scrollbar-width:thin]"
         >
           {extraItems.map((item, extraIndex) => {
             const itemIndex = extraIndex + 1;
             return (
               <div
                 key={item.uid ?? itemIndex}
-                className="w-[300px] shrink-0 snap-start"
+                className="w-[260px] shrink-0 snap-start"
               >
                 <LineCard
                   position={itemIndex + 1}
@@ -1362,26 +1361,21 @@ const LinesBoard = ({
           <button
             type="button"
             onClick={onAdd}
-            className={`group flex min-h-[200px] snap-start flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-white/60 px-4 text-center transition hover:border-indigo-400 hover:bg-indigo-50/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 ${extraItems.length === 0 ? "flex-1" : "w-[200px] shrink-0"
+            className={`group flex min-h-[180px] snap-start flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-white/60 px-3 text-center transition hover:border-indigo-400 hover:bg-indigo-50/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-300 ${extraItems.length === 0 ? "flex-1" : "w-[180px] shrink-0"
               }`}
           >
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-100 text-slate-500 transition group-hover:bg-indigo-600 group-hover:text-white">
-              <Plus size={20} />
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-slate-500 transition group-hover:bg-indigo-600 group-hover:text-white">
+              <Plus size={16} />
             </span>
-            <span className="text-sm font-semibold text-slate-700">
+            <span className="text-xs font-semibold text-slate-700">
               Add another {label.toLowerCase()}
-            </span>
-            <span className="max-w-[200px] text-[11px] leading-4 text-slate-400">
-              {isYarnDyeing
-                ? "A new color with its own qty, price, lot, count, composition and PI"
-                : "A new lot, yarn count, yarn composition, PI and qty for this composition"}
             </span>
           </button>
         </div>
       </div>
-      <div className="mt-3 flex flex-wrap items-center justify-end gap-x-6 gap-y-1 border-t border-slate-200 pt-3 text-xs text-slate-500">
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-x-4 gap-y-1 border-t border-slate-200 pt-2 text-[11px] text-slate-500">
         <span>
-          Composition total:{" "}
+          Total:{" "}
           <span className="font-semibold tabular-nums text-slate-800">
             {formatKg(totalQty)} KG
           </span>
@@ -1473,20 +1467,17 @@ const NewOrder = () => {
     orderType: "",
     factoryName: "",
   });
-
-  // Which composition is expanded (accordion)
-  const [expandedRowIndex, setExpandedRowIndex] = useState(null);
-
-  // SELECTED = the composition that is currently open (expanded).
-  // ONLY this composition is validated, summed and sent to the server.
-  // All other compositions stay exactly as they are and are ignored.
+  // Which compositions are expanded (accordion) - NOW AN ARRAY FOR MULTIPLE OPEN
+  const [expandedRowIndices, setExpandedRowIndices] = useState([]);
+  // SELECTED = the compositions that are currently open (expanded).
+  // ALL open compositions are validated, summed and sent to the server.
   const selectedKeys = useMemo(() => {
     const keys = new Set();
-    const expanded = rows[expandedRowIndex];
-    if (expanded) keys.add(rowKey(expanded));
+    expandedRowIndices.forEach(index => {
+      if (rows[index]) keys.add(rowKey(rows[index]));
+    });
     return keys;
-  }, [expandedRowIndex, rows]);
-
+  }, [expandedRowIndices, rows]);
   const activeJobNo = styleData?.jobNo || jobNumber || "";
   const isBusy = isSubmitting || isSaved;
   useEffect(() => {
@@ -1852,7 +1843,7 @@ const NewOrder = () => {
     setFactories([]);
     setFactoryData([]);
     setRows(buildRowsFromStyle(style));
-    setExpandedRowIndex(null);
+    setExpandedRowIndices([]);
   }, []);
   // ---------------------------------------------------------
   // Style fetch
@@ -2213,9 +2204,11 @@ const NewOrder = () => {
       return;
     }
     setRows((prev) => prev.filter((_, i) => i !== index));
-    // keep the expanded index pointing at the same composition
-    setExpandedRowIndex((prev) =>
-      prev === null ? null : prev === index ? null : prev > index ? prev - 1 : prev
+    // Update expanded indices to remove the deleted one and shift higher ones down
+    setExpandedRowIndices((prev) =>
+      prev
+        .filter((i) => i !== index)
+        .map((i) => (i > index ? i - 1 : i))
     );
   };
   const handleRefreshRows = useCallback(() => {
@@ -2230,15 +2223,20 @@ const NewOrder = () => {
         ? applyPrefillToRows(fresh, prefill, orderType)
         : fresh;
     setRows(restored);
-    setExpandedRowIndex(null);
+    setExpandedRowIndices([]);
     setFormError("");
     showNotification("Compositions restored", "success");
   }, [styleData, orderType, noLotsForRow, prefill, activeJobNo, showNotification]);
-
+  // TOGGLE MULTIPLE OPEN COMPOSITIONS
   const toggleRowExpansion = (index) => {
-    setExpandedRowIndex((prev) => (prev === index ? null : index));
+    setExpandedRowIndices((prev) => {
+      if (prev.includes(index)) {
+        return prev.filter((i) => i !== index);
+      } else {
+        return [...prev, index];
+      }
+    });
   };
-
   // Composition-level fields shared by ALL lines of that composition
   const handleRowFieldChange = (rowIndex, field, value) => {
     setFormError("");
@@ -2246,11 +2244,11 @@ const NewOrder = () => {
       prev.map((row, i) =>
         i === rowIndex
           ? {
-              ...row,
-              [field]: NUMERIC_ROW_FIELDS.has(field)
-                ? sanitizeDecimal(value)
-                : value,
-            }
+            ...row,
+            [field]: NUMERIC_ROW_FIELDS.has(field)
+              ? sanitizeDecimal(value)
+              : value,
+          }
           : row
       )
     );
@@ -2263,12 +2261,12 @@ const NewOrder = () => {
       prev.map((row, i) =>
         i === rowIndex
           ? {
-              ...row,
-              lots: [
-                ...(row.lots ?? []),
-                defaultLot(noLotsForRow(row) ? DEFAULT_LINE_INIT : {}),
-              ],
-            }
+            ...row,
+            lots: [
+              ...(row.lots ?? []),
+              defaultLot(noLotsForRow(row) ? DEFAULT_LINE_INIT : {}),
+            ],
+          }
           : row
       )
     );
@@ -2388,12 +2386,12 @@ const NewOrder = () => {
       prev.map((row, i) =>
         i === rowIndex
           ? {
-              ...row,
-              yarnColors: [
-                ...(row.yarnColors ?? [defaultYarnColor()]),
-                defaultYarnColor(noLotsForRow(row) ? DEFAULT_LINE_INIT : {}),
-              ],
-            }
+            ...row,
+            yarnColors: [
+              ...(row.yarnColors ?? [defaultYarnColor()]),
+              defaultYarnColor(noLotsForRow(row) ? DEFAULT_LINE_INIT : {}),
+            ],
+          }
           : row
       )
     );
@@ -2478,7 +2476,7 @@ const NewOrder = () => {
     );
   };
   // ---------------------------------------------------------
-  // Form validation (ONLY the selected / open composition)
+  // Form validation (ONLY the selected / open compositions)
   // ---------------------------------------------------------
   const validateForm = () => {
     const fail = (message) => {
@@ -2501,8 +2499,8 @@ const NewOrder = () => {
     if (!rows.length) {
       return fail("At least one composition is required");
     }
-    if (!rows.some((row) => selectedKeys.has(rowKey(row)))) {
-      return fail("Select (open) a composition before saving");
+    if (selectedKeys.size === 0) {
+      return fail("Open at least one composition before saving");
     }
     const rules = getRules(orderType);
     const isYD = orderType === "yarnDyeingOrder";
@@ -2738,7 +2736,7 @@ const NewOrder = () => {
     return true;
   };
   // ---------------------------------------------------------
-  // Submit work order (ONLY the selected / open composition)
+  // Submit work order (ONLY the selected / open compositions)
   // ---------------------------------------------------------
   const handleSubmit = async () => {
     if (submitLockRef.current || isSaved) return;
@@ -2759,17 +2757,14 @@ const NewOrder = () => {
         color: row.color,
         orderQty: row.orderQty,
       });
-
-      // Only the selected (open) composition is sent to the server
+      // Only the selected (open) compositions are sent to the server
       const rowsToSubmit = rows.filter((row) => selectedKeys.has(rowKey(row)));
-
       if (rowsToSubmit.length === 0) {
-        const message = "Select (open) a composition before saving";
+        const message = "Open at least one composition before saving";
         setFormError(message);
         showNotification(message, "error");
         return;
       }
-
       for (const row of rowsToSubmit) {
         const position = rows.indexOf(row) + 1;
         if (!row.composition || !row.color) {
@@ -3501,7 +3496,7 @@ const NewOrder = () => {
               <SectionCard
                 icon={Layers}
                 title="Compositions"
-                description="Click a composition to open its form. Only the open (selected) composition is validated and saved."
+                description="Click a composition to open its form. Multiple compositions can be open and edited simultaneously."
                 aside={
                   <span className="shrink-0 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold tracking-wide text-slate-500">
                     {totals.totalRows}{" "}
@@ -3569,9 +3564,7 @@ const NewOrder = () => {
                     const rowYdLots = getRowYdLots(styleRow);
                     const rowBaseLabel =
                       getOrderTypeLabel(baseTypeByRow[rowKey(styleRow)]) || "base";
-
-                    const isExpanded = expandedRowIndex === index;
-
+                    const isExpanded = expandedRowIndices.includes(index);
                     const compactQty = lotList[0]?.workOrderQty;
                     const compactNeedQty = toNum(compactQty);
                     const compactStock = isCompact
@@ -3625,7 +3618,8 @@ const NewOrder = () => {
                     return (
                       <div
                         key={styleRow.id || index}
-                        className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300"
+                        className={`overflow-hidden rounded-xl border bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 ${isExpanded ? "border-indigo-300 ring-1 ring-indigo-100" : "border-slate-200"
+                          }`}
                       >
                         {/* Composition Header - CLICKABLE */}
                         <div
@@ -3701,7 +3695,7 @@ const NewOrder = () => {
                           </div>
                           <div className="flex items-center gap-2">
                             {isExpanded
-                              ? <ChevronUp size={18} className="text-slate-500" />
+                              ? <ChevronUp size={18} className="text-indigo-600" />
                               : <ChevronDown size={18} className="text-slate-500" />}
                             <button
                               type="button"
@@ -3716,7 +3710,6 @@ const NewOrder = () => {
                             </button>
                           </div>
                         </div>
-
                         {/* Composition inputs only when expanded */}
                         {isExpanded && (
                           <div className="p-4">
@@ -4115,8 +4108,8 @@ const NewOrder = () => {
               </p>
             ) : (
               <p className="truncate text-xs text-slate-500">
-                {expandedRowIndex !== null
-                  ? `Composition ${expandedRowIndex + 1} selected · only this one will be saved`
+                {expandedRowIndices.length > 0
+                  ? `${expandedRowIndices.length} composition${expandedRowIndices.length === 1 ? '' : 's'} selected · only these will be saved`
                   : "No composition selected · open one to save it"}
               </p>
             )}

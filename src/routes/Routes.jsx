@@ -56,6 +56,10 @@ import MasterLc from "../pages/mis/MasterLc";
 import AccExpensess from "../pages/auditorTask/Acc.expencess";
 import ExpensesReport from "../pages/auditorTask/ExpensesReport";
 import Expensesreport from "../pages/auditorTask/ExpensesReport";
+import NeddleUsed from "../pages/auditorTask/NeedleUsed";
+import ProfitlossReport from "../pages/auditorTask/profitLoss";
+import StyleClosing from "../pages/auditorTask/StyleClosing";
+import RentalMc from "../pages/auditorTask/RentalMc";
 
 const routers = createBrowserRouter([
   {
@@ -300,15 +304,19 @@ const routers = createBrowserRouter([
               },
               {
                 path: "neddle-used-report",
-                element:<Neddle-used/>,
+                element:<NeddleUsed/>,
               },
               {
                 path: "profit-loss-report",
-                element:<Profit-loss/>,
+                element:<ProfitlossReport/>
               },
               {
                 path: "style-wise-closing-report",
-                element:<job-wise-closing/>,
+                element:<StyleClosing/>
+              },
+              {
+                path: "rental-mc",
+                element:<RentalMc/>
               },
 
             ],

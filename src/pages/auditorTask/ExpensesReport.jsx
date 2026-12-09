@@ -1,5 +1,4 @@
 import React, {
-  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -38,8 +37,8 @@ import {
 // --------------------------------------------------
 // HOW THIS SCREEN WORKS
 //
-//   1. DATA ENTRY      one sheet per factory (expense heads x months).
-//                      Everything typed here is saved in ONE store.
+//   1. FACTORY SHEET   view only, one sheet per factory (expense heads x months).
+//                      Amounts are entered with the "Add / Update" button.
 //   2. COMPARISON      expense wise comparison of the 4 factories.
 //   3. MONTH WISE      one expense (or total cost) by month, 4 factories.
 //
@@ -98,6 +97,7 @@ const DEFAULT_MONTH = '2026-10' // month opened first in the comparison
 const YEAR_OPTIONS = Array.from({ length: 9 }, (_, i) => 2022 + i)
 
 const STORAGE_KEY = 'factory-salary-expenses-v1'
+const HEADS_VERSION = 2
 
 // two special rows of every factory sheet (not part of Total Cost)
 const ROW_MANPOWER = '@MANPOWER'
@@ -120,8 +120,8 @@ const CARD_COLORS = {
   purple: 'bg-purple-100 text-purple-600',
 }
 
-const COMPARE_TITLE = 'SALARY COMPARISON - ALL FACTORIES'
-const MONTHWISE_TITLE = 'MONTH WISE SALARY COMPARISON - ALL FACTORIES'
+const COMPARE_TITLE = 'SALARY & EXPENSES COMPARISON - ALL FACTORIES'
+const MONTHWISE_TITLE = 'MONTH WISE SALARY & EXPENSES COMPARISON - ALL FACTORIES'
 
 // --------------------------------------------------
 // HELPERS
@@ -246,7 +246,31 @@ const buildSeedStore = () => {
     })
   })
 
-  return { heads, cells, remarks: {}, nextId: heads.length + 1 }
+  return {
+    heads,
+    cells,
+    remarks: {},
+    nextId: heads.length + 1,
+    headsVersion: HEADS_VERSION,
+  }
+}
+
+// Adds the new particulars to data saved by the earlier version (runs once,
+// so a particular you delete later does not come back).
+const addNewParticulars = (store) => {
+  if (store.headsVersion === HEADS_VERSION) return store
+
+  const heads = [...store.heads]
+  let { nextId } = store
+
+  EXPENSE_PARTICULARS.forEach((name) => {
+    if (findHeadId(heads, name)) return
+
+    heads.push({ id: `h${nextId}`, name })
+    nextId += 1
+  })
+
+  return { ...store, heads, nextId, headsVersion: HEADS_VERSION }
 }
 
 const loadStore = () => {
@@ -257,7 +281,11 @@ const loadStore = () => {
       const saved = JSON.parse(raw)
 
       if (saved && Array.isArray(saved.heads) && saved.cells) {
-        return { remarks: {}, nextId: saved.heads.length + 1, ...saved }
+        return addNewParticulars({
+          remarks: {},
+          nextId: saved.heads.length + 1,
+          ...saved,
+        })
       }
     }
   } catch (error) {
@@ -804,58 +832,354 @@ const dateInputClass =
 const thClass =
   'sticky top-0 z-20 bg-slate-100 text-slate-900 font-bold px-2 py-2.5 border-b-2 border-b-slate-400 border-r border-r-slate-300 text-center text-[11px] uppercase'
 
-// One editable number cell of the factory sheet.
-//   shows the formatted number; while typing it shows the raw text.
-//   Enter / Arrow keys move up and down.
-const NumCell = memo(({ id, value, row, col, onCommit }) => {
-  const [draft, setDraft] = useState(null)
+// --------------------------------------------------
+// ADD EXPENSES MODAL
+//   sections = [{ key, title, fields: [{ id, label, removable }] }]
+//   Amounts are written to the store only when "Save" is clicked.
+// --------------------------------------------------
 
-  const shown = draft !== null ? draft : fmtBlank(value)
+const modalInput =
+  'w-full text-sm border rounded-lg px-3 py-2 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-400'
 
-  const move = (step) => {
-    const next = document.querySelector(
-      `input[data-r="${row + step}"][data-c="${col}"]`,
+const AddExpensesModal = ({
+  title,
+  sections,
+  cells,
+  remarks,
+  initialFactory,
+  initialMonth,
+  headTypes,
+  getSummary,
+  onAddHead,
+  onRemoveHead,
+  onSave,
+  onClose,
+}) => {
+  const [factoryKey, setFactoryKey] = useState(initialFactory)
+  const [ym, setYm] = useState(initialMonth)
+  const [draft, setDraft] = useState({}) // only the fields the user changed
+  const [remarkDraft, setRemarkDraft] = useState({})
+  const [newName, setNewName] = useState('')
+  const [newType, setNewType] = useState(headTypes ? headTypes[0].key : '')
+  const [headError, setHeadError] = useState('')
+  const formRef = useRef(null)
+
+  const fields = sections.flatMap((section) => section.fields)
+
+  const stored = (id) => cells[cellKey(factoryKey, ym, id)] ?? ''
+  const textOf = (id) => draft[id] ?? String(stored(id))
+  const isInvalid = (id) => parseAmount(textOf(id)) === undefined
+
+  const changed = fields.filter(
+    (field) =>
+      draft[field.id] !== undefined &&
+      draft[field.id] !== String(stored(field.id)),
+  )
+  const hasInvalid = fields.some((field) => isInvalid(field.id))
+
+  // remarks belong to a factory + particular (not to one month)
+  const savedRemark = (id) => remarks[`${factoryKey}|${id}`] || ''
+  const changedRemarks = fields.filter(
+    (field) =>
+      remarkDraft[field.id] !== undefined &&
+      remarkDraft[field.id] !== savedRemark(field.id),
+  )
+  const dirty = changed.length > 0 || changedRemarks.length > 0
+
+  const canDiscard = () =>
+    !dirty || window.confirm('Discard the changes you made?')
+
+  const close = () => {
+    if (canDiscard()) onClose()
+  }
+
+  // another factory / month shows its own saved amounts
+  const switchTo = (apply) => {
+    if (!canDiscard()) return
+
+    setDraft({})
+    setRemarkDraft({})
+    apply()
+  }
+
+  const save = (event) => {
+    event.preventDefault()
+
+    if (!dirty || hasInvalid) return
+
+    onSave(
+      changed.map((field) => [
+        cellKey(factoryKey, ym, field.id),
+        draft[field.id],
+      ]),
+      factoryKey,
+      ym,
+      changedRemarks.map((field) => [
+        `${factoryKey}|${field.id}`,
+        remarkDraft[field.id],
+      ]),
     )
+  }
+
+  const addHead = () => {
+    const error = onAddHead(newName, newType)
+
+    setHeadError(error)
+
+    if (!error) setNewName('')
+  }
+
+  // Enter goes to the next amount field
+  const nextField = (event) => {
+    if (event.key !== 'Enter') return
+
+    event.preventDefault()
+
+    const inputs = Array.from(
+      formRef.current.querySelectorAll('input[data-amount]'),
+    )
+    const next = inputs[inputs.indexOf(event.target) + 1]
 
     if (next) next.focus()
   }
 
+  const summary = getSummary((id) => num(parseAmount(textOf(id))))
+
   return (
-    <input
-      type="text"
-      inputMode="decimal"
-      data-r={row}
-      data-c={col}
-      value={shown}
-      onFocus={(event) => {
-        const el = event.target
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3"
+      onKeyDown={(event) => event.key === 'Escape' && close()}
+    >
+      <form
+        ref={formRef}
+        onSubmit={save}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="flex w-full max-w-4xl max-h-[92vh] flex-col rounded-xl bg-white shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
+          <h2 className="text-base font-bold text-slate-900">{title}</h2>
 
-        setDraft(value ? String(value) : '')
-        setTimeout(() => el.select(), 0)
-      }}
-      onBlur={() => setDraft(null)}
-      onChange={(event) => {
-        const text = event.target.value.replace(/[^0-9.,-]/g, '')
+          <button
+            type="button"
+            onClick={close}
+            className="rounded-full p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+            aria-label="Close"
+          >
+            <X size={18} />
+          </button>
+        </div>
 
-        setDraft(text)
-        onCommit([[id, text]])
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === 'ArrowDown') {
-          event.preventDefault()
-          move(event.shiftKey ? -1 : 1)
-        } else if (event.key === 'ArrowUp') {
-          event.preventDefault()
-          move(-1)
-        }
-      }}
-      className="w-full h-full bg-transparent text-right font-mono text-[12px] text-slate-800 px-2 py-1.5 outline-none focus:bg-amber-50 focus:ring-1 focus:ring-inset focus:ring-amber-400"
-    />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-b border-slate-200 bg-slate-50 px-4 py-3">
+          <label className="text-xs font-semibold text-slate-600">
+            Factory
+            <select
+              autoFocus
+              value={factoryKey}
+              onChange={(event) => {
+                const value = event.target.value
+                switchTo(() => setFactoryKey(value))
+              }}
+              className={`${modalInput} mt-1 border-slate-300`}
+            >
+              {FACTORIES.map((factory) => (
+                <option key={factory.key} value={factory.key}>
+                  {factory.name}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="text-xs font-semibold text-slate-600">
+            Month
+            <input
+              type="month"
+              value={ym}
+              onChange={(event) => {
+                const value = event.target.value
+                if (value) switchTo(() => setYm(value))
+              }}
+              className={`${modalInput} mt-1 border-slate-300`}
+            />
+          </label>
+        </div>
+
+        <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3">
+          {sections.map((section) => (
+            <div key={section.key} className="mb-4">
+              <p className="mb-2 rounded bg-yellow-200 px-3 py-1 text-xs font-bold uppercase text-slate-900">
+                {section.title}
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-3 gap-y-2">
+                {section.fields.map((field) => (
+                  <div key={field.id} className="flex flex-col">
+                    <div className="flex items-center justify-between gap-1">
+                      <label
+                        htmlFor={`add-${field.id}`}
+                        title={field.label}
+                        className="truncate text-xs font-semibold text-slate-600"
+                      >
+                        {field.label}
+                      </label>
+
+                      {field.removable && (
+                        <button
+                          type="button"
+                          onClick={() => onRemoveHead(field)}
+                          className="text-slate-400 hover:text-red-600"
+                          aria-label={`Delete ${field.label}`}
+                          title="Delete this head"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+
+                    <input
+                      id={`add-${field.id}`}
+                      data-amount
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="0"
+                      value={textOf(field.id)}
+                      onFocus={(event) => event.target.select()}
+                      onKeyDown={nextField}
+                      onChange={(event) => {
+                        const text = event.target.value.replace(
+                          /[^0-9.,()-]/g,
+                          '',
+                        )
+
+                        setDraft((previous) => ({
+                          ...previous,
+                          [field.id]: text,
+                        }))
+                      }}
+                      className={`${modalInput} mt-auto text-right font-mono ${
+                        isInvalid(field.id)
+                          ? 'border-red-500'
+                          : 'border-slate-300'
+                      }`}
+                    />
+
+                    {field.removable && (
+                      <input
+                        type="text"
+                        placeholder="Remarks"
+                        aria-label={`Remarks for ${field.label}`}
+                        value={remarkDraft[field.id] ?? savedRemark(field.id)}
+                        onChange={(event) => {
+                          const text = event.target.value
+
+                          setRemarkDraft((previous) => ({
+                            ...previous,
+                            [field.id]: text,
+                          }))
+                        }}
+                        className="mt-1 w-full rounded border border-slate-200 px-2 py-1 text-xs text-slate-600 focus:outline-none focus:ring-1 focus:ring-amber-400"
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+
+          <div className="rounded-lg border border-dashed border-amber-300 bg-amber-50/50 p-3">
+            <p className="mb-2 text-xs font-semibold text-slate-600">
+              Head not in the list? Add it here (it is added to all 4 factories
+              at once).
+            </p>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              {headTypes && (
+                <select
+                  value={newType}
+                  onChange={(event) => setNewType(event.target.value)}
+                  aria-label="Head type"
+                  className={`${modalInput} sm:w-40 border-slate-300`}
+                >
+                  {headTypes.map((type) => (
+                    <option key={type.key} value={type.key}>
+                      {type.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <input
+                type="text"
+                value={newName}
+                onChange={(event) => setNewName(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter') return
+
+                  event.preventDefault()
+                  addHead()
+                }}
+                placeholder="New head name"
+                className={`${modalInput} border-slate-300`}
+              />
+
+              <button
+                type="button"
+                onClick={addHead}
+                className="flex shrink-0 items-center justify-center gap-1 rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-semibold text-amber-700 hover:bg-amber-50"
+              >
+                <Plus size={15} />
+                Add Head
+              </button>
+            </div>
+
+            {headError && (
+              <p className="mt-1 text-xs text-red-600">{headError}</p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-t border-slate-200 px-4 py-3">
+          <div className="flex flex-wrap gap-x-4 text-sm text-slate-600">
+            {summary.map((item) => (
+              <span key={item.label}>
+                {item.label}:{' '}
+                <b
+                  className={`font-mono ${
+                    item.value < 0 ? 'text-red-600' : 'text-slate-900'
+                  }`}
+                >
+                  {fmtMoney(item.value)}
+                </b>
+              </span>
+            ))}
+          </div>
+
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={close}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              Cancel
+            </button>
+
+            <button
+              type="submit"
+              disabled={!dirty || hasInvalid}
+              className="rounded-lg bg-amber-600 px-5 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Save
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
   )
-})
+}
 
 // --------------------------------------------------
-// 1. FACTORY DATA ENTRY SHEET
+// 1. FACTORY SHEET (view only)
 // --------------------------------------------------
 
 const SL_WIDTH = 44
@@ -867,17 +1191,11 @@ const EntryView = ({
   store,
   year,
   setYear,
-  onCells,
-  onRemark,
-  onAddHead,
-  onRemoveHead,
 }) => {
   const { heads, cells, remarks } = store
   const factoryKey = factory.key
 
   const [search, setSearch] = useState('')
-  const [newHead, setNewHead] = useState('')
-  const [headError, setHeadError] = useState('')
 
   const { exporting, error: exportError, run } = useExporter()
 
@@ -891,12 +1209,6 @@ const EntryView = ({
       ? heads.filter((head) => head.name.toLowerCase().includes(query))
       : heads
   }, [heads, search])
-
-  // rows that can be typed in (used by Enter / paste)
-  const rowIds = useMemo(
-    () => [ROW_MANPOWER, ROW_OT_HOUR, ...visibleHeads.map((head) => head.id)],
-    [visibleHeads],
-  )
 
   const monthCalcs = useMemo(
     () => months.map((ym) => calcFactory(cells, heads, factoryKey, [ym], otId)),
@@ -936,7 +1248,7 @@ const EntryView = ({
   const cards = [
     {
       key: 'total',
-      label: `Total Salary ${year}`,
+      label: `Total Cost ${year}`,
       icon: Landmark,
       color: 'blue',
       value: yearCalc.total,
@@ -973,57 +1285,6 @@ const EntryView = ({
       text: fmtMoney(Math.round(yearCalc.manpower)),
     },
   ]
-
-  // ----- paste a block copied from Excel -----
-
-  const handlePaste = (event) => {
-    const el = event.target
-
-    if (el.dataset.r === undefined) return
-
-    const text = event.clipboardData.getData('text')
-
-    if (!/[\t\n]/.test(text.replace(/[\r\n]+$/, ''))) return
-
-    event.preventDefault()
-
-    const row0 = Number(el.dataset.r)
-    const col0 = Number(el.dataset.c)
-
-    const updates = []
-
-    text
-      .replace(/\r/g, '')
-      .replace(/\n+$/, '')
-      .split('\n')
-      .forEach((line, i) =>
-        line.split('\t').forEach((part, j) => {
-          const rowId = rowIds[row0 + i]
-          const ym = months[col0 + j]
-
-          if (rowId && ym) updates.push([cellKey(factoryKey, ym, rowId), part])
-        }),
-      )
-
-    el.blur()
-    onCells(updates)
-  }
-
-  const handleAddHead = () => {
-    const error = onAddHead(newHead)
-
-    setHeadError(error)
-
-    if (!error) setNewHead('')
-  }
-
-  const handleRemoveHead = (head) => {
-    const ok = window.confirm(
-      `Delete "${head.name}" from all 4 factories?\nIts amounts in every month will be deleted too.`,
-    )
-
-    if (ok) onRemoveHead(head.id)
-  }
 
   // ----- export -----
 
@@ -1092,7 +1353,7 @@ const EntryView = ({
       {
         cells: [
           '',
-          'TOTAL SALARY',
+          'TOTAL SALARY & EXPENSES',
           ...monthCalcs.map((calc) => calc.total),
           yearCalc.total,
           '',
@@ -1105,7 +1366,7 @@ const EntryView = ({
     return {
       company: factory.company,
       address: factory.address,
-      title: `MONTH WISE SALARY DATA SHEET - ${year}`,
+      title: `MONTH WISE SALARY & EXPENSES DATA SHEET - ${year}`,
       subtitle: '',
       sheetName: 'Factory Sheet',
       columns,
@@ -1121,8 +1382,8 @@ const EntryView = ({
 
   const stickyHead = 'sticky z-30 bg-slate-100'
 
-  const renderEditableRow = ({ rowId, label, sl, rowIndex, head, bold }) => (
-    <tr key={rowId} className="group hover:bg-amber-50/40">
+  const renderRow = ({ rowId, label, sl, head, bold }) => (
+    <tr key={rowId} className="hover:bg-amber-50/40">
       <td
         style={{ left: 0 }}
         className="sticky z-10 bg-white border-b border-r border-slate-200 text-center text-slate-500 text-[11px]"
@@ -1136,33 +1397,17 @@ const EntryView = ({
           bold ? 'font-semibold' : ''
         }`}
       >
-        <div className="flex items-center justify-between gap-1">
-          <span className="truncate" title={label}>
-            {label}
-          </span>
-
-          {head && (
-            <button
-              onClick={() => handleRemoveHead(head)}
-              className="opacity-0 group-hover:opacity-100 p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0"
-              aria-label={`Delete ${label}`}
-              title="Delete this expense head"
-            >
-              <Trash2 size={13} />
-            </button>
-          )}
-        </div>
+        <span className="block truncate" title={label}>
+          {label}
+        </span>
       </td>
 
-      {months.map((ym, colIndex) => (
-        <td key={ym} className="p-0 border-b border-r border-slate-200">
-          <NumCell
-            id={cellKey(factoryKey, ym, rowId)}
-            value={cells[cellKey(factoryKey, ym, rowId)]}
-            row={rowIndex}
-            col={colIndex}
-            onCommit={onCells}
-          />
+      {months.map((ym) => (
+        <td
+          key={ym}
+          className="border-b border-r border-slate-200 px-2 py-1.5 text-right font-mono text-slate-800"
+        >
+          {fmtBlank(cells[cellKey(factoryKey, ym, rowId)])}
         </td>
       ))}
 
@@ -1174,18 +1419,8 @@ const EntryView = ({
             : fmtBlank(yearCalc.otHour)}
       </td>
 
-      <td className="p-0 border-b border-slate-200">
-        {head && (
-          <input
-            type="text"
-            value={remarks[`${factoryKey}|${head.id}`] || ''}
-            onChange={(event) =>
-              onRemark(`${factoryKey}|${head.id}`, event.target.value)
-            }
-            placeholder="-"
-            className="w-full bg-transparent text-[12px] text-slate-600 px-2 py-1.5 outline-none focus:bg-amber-50 focus:ring-1 focus:ring-inset focus:ring-amber-400"
-          />
-        )}
+      <td className="border-b border-slate-200 px-2 py-1.5 text-slate-600 truncate">
+        {head ? remarks[`${factoryKey}|${head.id}`] : ''}
       </td>
     </tr>
   )
@@ -1242,7 +1477,7 @@ const EntryView = ({
             type="text"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search salary head..."
+            placeholder="Search particulars..."
             className="w-full text-sm border border-slate-300 rounded-lg pl-9 pr-9 py-2 bg-slate-50 text-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-400"
           />
 
@@ -1257,26 +1492,6 @@ const EntryView = ({
           )}
         </div>
 
-        <div className="flex items-center gap-1">
-          <input
-            type="text"
-            value={newHead}
-            onChange={(event) => setNewHead(event.target.value)}
-            onKeyDown={(event) => event.key === 'Enter' && handleAddHead()}
-            placeholder="New salary head"
-            title="A new head is added to all 4 factories"
-            className="w-44 text-sm border border-slate-300 rounded-lg px-3 py-2 bg-slate-50 text-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-400"
-          />
-
-          <button
-            onClick={handleAddHead}
-            className="flex items-center gap-1 text-sm font-semibold text-amber-700 hover:bg-amber-50 px-3 py-2 rounded-lg border border-amber-200"
-          >
-            <Plus size={15} />
-            Add
-          </button>
-        </div>
-
         <ClearFilterButton onClick={clearFilters} disabled={!filtered} />
 
         <div className="lg:ml-auto">
@@ -1289,16 +1504,15 @@ const EntryView = ({
         </div>
       </div>
 
-      <ErrorBar message={headError || exportError} />
+      <ErrorBar message={exportError} />
 
       <ReportHeader
-        title={`${factory.company} - MONTH WISE SALARY`}
+        title={`${factory.company} - MONTH WISE SALARY & EXPENSES`}
         period={String(year)}
       />
 
       <FitTableBox>
         <table
-          onPaste={handlePaste}
           className="text-[12px]"
           style={{
             tableLayout: 'fixed',
@@ -1343,19 +1557,17 @@ const EntryView = ({
           </thead>
 
           <tbody>
-            {renderEditableRow({
+            {renderRow({
               rowId: ROW_MANPOWER,
               label: 'Month Wise Manpower',
               sl: '',
-              rowIndex: 0,
               bold: true,
             })}
 
-            {renderEditableRow({
+            {renderRow({
               rowId: ROW_OT_HOUR,
               label: 'Ot Hour',
               sl: '',
-              rowIndex: 1,
               bold: true,
             })}
 
@@ -1374,16 +1586,15 @@ const EntryView = ({
             {visibleHeads.length === 0 ? (
               <tr>
                 <td colSpan={months.length + 4} className="text-center text-slate-400 py-8">
-                  No salary head found.
+                  No particulars found.
                 </td>
               </tr>
             ) : (
               visibleHeads.map((head, index) =>
-                renderEditableRow({
+                renderRow({
                   rowId: head.id,
                   label: head.name,
                   sl: index + 1,
-                  rowIndex: index + 2,
                   head,
                 }),
               )
@@ -1401,7 +1612,7 @@ const EntryView = ({
                 style={{ left: SL_WIDTH }}
                 className="sticky bottom-0 z-30 h-10 bg-amber-50 px-2 border-t-2 border-t-slate-400 border-r border-r-slate-300 whitespace-nowrap"
               >
-                TOTAL SALARY
+                TOTAL SALARY & EXPENSES
               </td>
 
               {monthCalcs.map((calc, index) => (
@@ -1424,9 +1635,7 @@ const EntryView = ({
       </FitTableBox>
 
       <p className="mt-1 text-[11px] text-slate-400 text-right">
-        Tip: Tab / Enter to move between cells. You can also paste a block copied
-        from Excel. Changes are saved automatically and the Comparison and Month
-        Wise reports update at once.
+        This sheet is view only. Use "Add / Update" to enter or change amounts.
       </p>
     </>
   )
@@ -1445,7 +1654,7 @@ const CompareView = ({ store }) => {
   const [from, setFrom] = useState(`${DEFAULT_YEAR}-01`)
   const [to, setTo] = useState(DEFAULT_MONTH)
   const [search, setSearch] = useState('')
-  const [hideEmpty, setHideEmpty] = useState(true)
+  const [hideEmpty, setHideEmpty] = useState(false)
 
   const { exporting, error: exportError, run } = useExporter()
 
@@ -1463,7 +1672,7 @@ const CompareView = ({ store }) => {
     mode !== 'month' ||
     month !== DEFAULT_MONTH ||
     search !== '' ||
-    !hideEmpty
+    hideEmpty
 
   const clearFilters = () => {
     setMode('month')
@@ -1472,7 +1681,7 @@ const CompareView = ({ store }) => {
     setFrom(`${DEFAULT_YEAR}-01`)
     setTo(DEFAULT_MONTH)
     setSearch('')
-    setHideEmpty(true)
+    setHideEmpty(false)
   }
 
   const otId = useMemo(() => findHeadId(heads, OT_AMOUNT_NAME), [heads])
@@ -1554,7 +1763,7 @@ const CompareView = ({ store }) => {
   const cards = [
     {
       key: 'total',
-      label: 'Combined Total Salary',
+      label: 'Combined Total Cost',
       icon: Landmark,
       color: 'blue',
       value: combined.total,
@@ -1584,7 +1793,7 @@ const CompareView = ({ store }) => {
     },
     {
       key: 'cost',
-      label: 'Salary Per Manpower',
+      label: 'Cost Per Manpower',
       icon: TrendingUp,
       color: 'teal',
       value: Math.round(combined.costPerPerson),
@@ -1597,7 +1806,7 @@ const CompareView = ({ store }) => {
   const exportTable = () => {
     const columns = [
       { header: 'SL', width: 6, align: 'center', pdfWidth: 9 },
-      { header: 'SALARY HEAD', width: 38 },
+      { header: 'PARTICULARS', width: 38 },
       ...FACTORIES.map((factory) => ({
         header: factory.short,
         width: 17,
@@ -1623,7 +1832,7 @@ const CompareView = ({ store }) => {
       {
         cells: [
           '',
-          'TOTAL SALARY',
+          'TOTAL SALARY & EXPENSES',
           ...calcs.map((calc) => calc.total),
           combined.total,
           combined.total > 0 ? 1 : null,
@@ -1634,7 +1843,7 @@ const CompareView = ({ store }) => {
       {
         cells: [
           '',
-          'SALARY PER MANPOWER (PER MONTH)',
+          'COST PER MANPOWER (PER MONTH)',
           ...calcs.map((calc) => Math.round(calc.costPerPerson)),
           Math.round(combined.costPerPerson),
           null,
@@ -1730,7 +1939,7 @@ const CompareView = ({ store }) => {
             type="text"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search salary head..."
+            placeholder="Search particulars..."
             className="w-full text-sm border border-slate-300 rounded-lg pl-9 pr-9 py-2 bg-slate-50 text-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-400"
           />
 
@@ -1799,7 +2008,7 @@ const CompareView = ({ store }) => {
           <thead>
             <tr>
               <th className={thClass}>SL</th>
-              <th className={thClass}>Salary Head</th>
+              <th className={thClass}>Particulars</th>
               {FACTORIES.map((factory) => (
                 <th key={factory.key} className={thClass} title={factory.name}>
                   {factory.short}
@@ -1887,7 +2096,7 @@ const CompareView = ({ store }) => {
                   colSpan={2}
                   className={`${footCell('bottom-10 bg-slate-100 border-t-2 border-t-slate-400 text-center')}`}
                 >
-                  TOTAL SALARY
+                  TOTAL SALARY & EXPENSES
                 </td>
 
                 {calcs.map((calc, index) => (
@@ -1913,7 +2122,7 @@ const CompareView = ({ store }) => {
                   colSpan={2}
                   className={`${footCell('bottom-0 bg-amber-50 border-t border-t-slate-300 text-center')}`}
                 >
-                  SALARY PER MANPOWER (PER MONTH)
+                  COST PER MANPOWER (PER MONTH)
                 </td>
 
                 {calcs.map((calc, index) => (
@@ -1939,7 +2148,7 @@ const CompareView = ({ store }) => {
       </FitTableBox>
 
       <p className="mt-1 text-[11px] text-slate-400 text-right">
-        Showing {headRows.length} salary head(s) for {period}. The highlighted
+        Showing {headRows.length} particular(s) for {period}. The highlighted
         amount is the highest factory of that head.
       </p>
     </>
@@ -1965,7 +2174,7 @@ const MonthWiseView = ({ store, year, setYear }) => {
 
   const selectedLabel =
     selected === 'TOTAL'
-      ? 'TOTAL SALARY'
+      ? 'TOTAL SALARY & EXPENSES'
       : selected === ROW_MANPOWER
         ? 'MONTH WISE MANPOWER'
         : selected === ROW_OT_HOUR
@@ -2074,7 +2283,7 @@ const MonthWiseView = ({ store, year, setYear }) => {
           aria-label="Expense"
           className={`${dateInputClass} min-w-[240px]`}
         >
-          <option value="TOTAL">TOTAL SALARY (all heads)</option>
+          <option value="TOTAL">TOTAL SALARY & EXPENSES (all)</option>
           <option value={ROW_MANPOWER}>Month Wise Manpower</option>
           <option value={ROW_OT_HOUR}>Ot Hour</option>
 
@@ -2186,8 +2395,8 @@ const MonthWiseView = ({ store, year, setYear }) => {
 // --------------------------------------------------
 
 const MAIN_TABS = [
-  { key: 'entry', label: 'Factory Data Entry', icon: FileText },
-  { key: 'compare', label: 'Salary Comparison', icon: Layers },
+  { key: 'entry', label: 'Factory Sheet', icon: FileText },
+  { key: 'compare', label: 'Comparison', icon: Layers },
   { key: 'monthwise', label: 'Month Wise', icon: CalendarDays },
 ]
 
@@ -2196,6 +2405,7 @@ const SalaryExpenses = () => {
   const [mainTab, setMainTab] = useState('entry')
   const [activeFactory, setActiveFactory] = useState(DEFAULT_FACTORY)
   const [year, setYear] = useState(DEFAULT_YEAR)
+  const [showAdd, setShowAdd] = useState(false)
 
   // save every change (replace with an API call if needed)
   useEffect(() => {
@@ -2271,6 +2481,58 @@ const SalaryExpenses = () => {
     })
   }
 
+  const handleModalSave = (updates, factoryKey, ym, remarkUpdates) => {
+    handleCells(updates)
+    remarkUpdates.forEach(([key, text]) => handleRemark(key, text))
+    setActiveFactory(factoryKey)
+    setYear(Number(ym.slice(0, 4)))
+    setMainTab('entry')
+    setShowAdd(false)
+  }
+
+  const confirmRemoveField = (field) => {
+    const ok = window.confirm(
+      `Delete "${field.label}" from all 4 factories?\nIts amounts in every month will be deleted too.`,
+    )
+
+    if (ok) handleRemoveHead(field.id)
+  }
+
+  const toField = (head) => ({
+    id: head.id,
+    label: head.name,
+    removable: true,
+  })
+
+  const isSalaryHead = (head) =>
+    SALARY_HEADS.some(
+      (name) => name.toLowerCase() === head.name.toLowerCase(),
+    )
+
+  const modalSections = [
+    {
+      key: 'salary',
+      title: 'Salary & Wages',
+      fields: [
+        { id: ROW_MANPOWER, label: 'Month Wise Manpower' },
+        { id: ROW_OT_HOUR, label: 'Ot Hour' },
+        ...store.heads.filter(isSalaryHead).map(toField),
+      ],
+    },
+    {
+      key: 'expenses',
+      title: 'Expenses',
+      fields: store.heads.filter((head) => !isSalaryHead(head)).map(toField),
+    },
+  ]
+
+  const getModalSummary = (amountOf) => [
+    {
+      label: 'Total Salary & Expenses',
+      value: store.heads.reduce((sum, head) => sum + amountOf(head.id), 0),
+    },
+  ]
+
   const handleReset = () => {
     const ok = window.confirm(
       'Reset all 4 factories to the sample data?\nEverything you typed will be lost.',
@@ -2311,17 +2573,27 @@ const SalaryExpenses = () => {
       <div className="mb-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <h1 className="text-lg md:text-xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
           <Banknote className="text-amber-600" size={24} />
-          FACTORY SALARY EXPENSES
+          FACTORY SALARY & EXPENSES
         </h1>
 
-        <button
-          onClick={handleReset}
-          className="flex items-center gap-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg border border-slate-300 bg-white"
-          title="Replace everything with the sample data"
-        >
-          <RotateCcw size={15} />
-          Reset Sample Data
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowAdd(true)}
+            className="flex items-center gap-1.5 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 px-4 py-2 rounded-lg"
+          >
+            <Plus size={15} />
+            Add / Update
+          </button>
+
+          <button
+            onClick={handleReset}
+            className="flex items-center gap-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg border border-slate-300 bg-white"
+            title="Replace everything with the sample data"
+          >
+            <RotateCcw size={15} />
+            Reset Sample Data
+          </button>
+        </div>
       </div>
 
       {/* TABS */}
@@ -2356,10 +2628,6 @@ const SalaryExpenses = () => {
           store={store}
           year={year}
           setYear={setYear}
-          onCells={handleCells}
-          onRemark={handleRemark}
-          onAddHead={handleAddHead}
-          onRemoveHead={handleRemoveHead}
         />
       )}
 
@@ -2367,6 +2635,22 @@ const SalaryExpenses = () => {
 
       {mainTab === 'monthwise' && (
         <MonthWiseView store={store} year={year} setYear={setYear} />
+      )}
+
+      {showAdd && (
+        <AddExpensesModal
+          title="Add Salary & Expenses"
+          sections={modalSections}
+          getSummary={getModalSummary}
+          onAddHead={handleAddHead}
+          onRemoveHead={confirmRemoveField}
+          cells={store.cells}
+          remarks={store.remarks}
+          initialFactory={activeFactory}
+          initialMonth={`${year}-${DEFAULT_MONTH.slice(5)}`}
+          onSave={handleModalSave}
+          onClose={() => setShowAdd(false)}
+        />
       )}
     </div>
   )
@@ -2382,13 +2666,42 @@ export default SalaryExpenses
 
 const SEED_START = '2025-01'
 
-const BASE_HEADS = [
-  "Salary & Wages",
-  "OT Amount",
-  "Other wages (Earn leave, Final Settlement)",
-  "Festival bonus",
-  "Maternity Payment",
+// Salary heads (with Manpower and OT Hour these are the salary fields)
+const SALARY_HEADS = [
+  'Salary & Wages',
+  'OT Amount',
+  'Other wages (Earn leave, Final Settlement)',
+  'Festival bonus',
+  'Maternity Payment',
 ]
+
+// Other expense particulars
+const EXPENSE_PARTICULARS = [
+  'Attendance Bonus',
+  'Night Bill',
+  'Eid Bonus',
+  'Earn Leave',
+  'Tiffin Bill + Ifter',
+  'Transport Bill Worker',
+  'Security Bill',
+  'Diesel',
+  'Gas Bill (CNG + LPG)',
+  'Electric Bill',
+  'Factory Rent',
+  'License & Compliance Audit Cost',
+  'Stationery, Repair & Maintenance',
+  'Fooding Bill',
+  'Entertainment',
+  'Internet Bill',
+  'Transport Bill Cover Van & Others',
+  'Conveyance Bill',
+  'Sewing M/C Bill',
+  'Investment',
+  'Vat & Tax',
+  'Head Office Expenses',
+]
+
+const BASE_HEADS = [...SALARY_HEADS, ...EXPENSE_PARTICULARS]
 
 // values per month, starting at SEED_START (Jan-25 ... Oct-26)
 const SEED = {

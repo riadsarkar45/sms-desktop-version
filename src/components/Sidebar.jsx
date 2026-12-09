@@ -836,17 +836,17 @@ export default function Sidebar() {
       },
       {
         label: "Monthly Neddle Used Report",
-        path: "/dashboard/neddle-used",
+        path: "/dashboard/neddle-used-report",
         icon: GiSewingNeedle,
       },
       {
         label: "Monthly Profit & Loss Report",
-        path: "/dashboard/profit-loss",
+        path: "/dashboard/profit-loss-report",
         icon: DollarSign,
       },
       {
         label: "Job Wise Closing Report",
-        path: "/dashboard/job-wise-closing",
+        path: "/dashboard/style-wise-closing-report",
         icon: Boxes,
       },
       {

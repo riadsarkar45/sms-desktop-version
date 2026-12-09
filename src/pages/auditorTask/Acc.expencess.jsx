@@ -30,6 +30,7 @@ import {
   Tag,
   Building2,
 } from 'lucide-react'
+import PettyCashModal from '../../components/modals/PettyCashModal'
 
 // Export libraries are loaded only when the user clicks PDF / Excel.
 // Install once:  npm install exceljs jspdf jspdf-autotable
@@ -44,242 +45,6 @@ import {
 //   type = 'OPENING' | 'CASH' | 'EXPENSE'
 // --------------------------------------------------
 const SEED_ROWS = [
-  ['2026-11-01', 'OPENING', '', 1265317],
-  ['2026-11-01', 'EXPENSE', 'FOODING BILL', 5900],
-  ['2026-11-01', 'EXPENSE', 'INTERTAINMENT BILL', 1400],
-  ['2026-11-01', 'EXPENSE', 'INTERTAINMENT BILL-02', 7740],
-  ['2026-11-01', 'EXPENSE', 'CONVEYANCE BILL', 1300],
-  ['2026-11-02', 'EXPENSE', 'FOODING BILL', 17270],
-  ['2026-11-02', 'EXPENSE', 'INTERTAINMENT BILL', 8080],
-  ['2026-11-02', 'EXPENSE', 'INTERTAINMENT BILL-02', 1600],
-  ['2026-11-02', 'EXPENSE', 'CONVEYANCE BILL', 23000],
-  ['2026-11-02', 'EXPENSE', 'CONVEYANCE BILL', 5000],
-  ['2026-11-03', 'EXPENSE', 'FUEL & LUBRICANT (GENARETOR)', 108000],
-  ['2026-11-03', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 7925],
-  ['2026-11-03', 'EXPENSE', 'FOODING BILL', 18720],
-  ['2026-11-03', 'EXPENSE', 'INTERTAINMENT BILL', 1970],
-  ['2026-11-03', 'EXPENSE', 'INTERTAINMENT BILL-02', 690],
-  ['2026-11-03', 'EXPENSE', 'STATIONARY', 115],
-  ['2026-11-03', 'EXPENSE', 'FOODING BILL', 950],
-  ['2026-11-03', 'EXPENSE', 'CONVEYANCE BILL', 1560],
-  ['2026-11-03', 'EXPENSE', 'CONVEYANCE BILL', 580],
-  ['2026-11-03', 'EXPENSE', 'CONVEYANCE BILL', 5380],
-  ['2026-11-03', 'EXPENSE', 'CONVEYANCE BILL', 12000],
-  ['2026-11-04', 'OPENING', '', 2587000],
-  ['2026-11-04', 'EXPENSE', 'FOODING BILL', 6790],
-  ['2026-11-04', 'EXPENSE', 'INTERTAINMENT BILL', 2250],
-  ['2026-11-04', 'EXPENSE', 'INTERTAINMENT BILL-02', 7710],
-  ['2026-11-04', 'EXPENSE', 'TRANSPORT BILL', 2500],
-  ['2026-11-04', 'EXPENSE', 'LOCAL ACCESSORIES', 140],
-  ['2026-11-04', 'EXPENSE', 'CONVEYANCE BILL', 910],
-  ['2026-11-05', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 2270],
-  ['2026-11-05', 'EXPENSE', 'FOODING BILL', 17750],
-  ['2026-11-05', 'EXPENSE', 'INTERTAINMENT BILL', 2150],
-  ['2026-11-05', 'EXPENSE', 'INTERTAINMENT BILL-02', 9620],
-  ['2026-11-05', 'EXPENSE', 'FOODING BILL', 1800],
-  ['2026-11-05', 'EXPENSE', 'LOCAL ACCESSORIES', 480],
-  ['2026-11-05', 'EXPENSE', 'TRANSPORT BILL', 3000],
-  ['2026-11-05', 'EXPENSE', 'CONVEYANCE BILL', 300],
-  ['2026-11-05', 'EXPENSE', 'CONVEYANCE BILL', 5000],
-  ['2026-11-05', 'EXPENSE', 'CONVEYANCE BILL', 41000],
-  ['2026-11-05', 'EXPENSE', 'SEWING M/C RENT', 6000],
-  ['2026-11-05', 'EXPENSE', 'SEWING M/C RENT', 7000],
-  ['2026-11-05', 'EXPENSE', 'SEWING M/C RENT', 23000],
-  ['2026-11-05', 'EXPENSE', 'SEWING M/C RENT', 67000],
-  ['2026-11-05', 'EXPENSE', 'SEWING M/C RENT', 9500],
-  ['2026-11-05', 'EXPENSE', 'SEWING M/C RENT', 13000],
-  ['2026-11-05', 'EXPENSE', 'SEWING M/C RENT', 49500],
-  ['2026-11-05', 'EXPENSE', 'SEWING M/C RENT', 18000],
-  ['2026-11-05', 'EXPENSE', 'POST TICKET', 2880],
-  ['2026-11-08', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 5400],
-  ['2026-11-08', 'EXPENSE', 'FOODING BILL', 12910],
-  ['2026-11-08', 'EXPENSE', 'INTERTAINMENT BILL', 1400],
-  ['2026-11-08', 'EXPENSE', 'INTERTAINMENT BILL-02', 11970],
-  ['2026-11-08', 'EXPENSE', 'REPAIR & MAINT', 3000],
-  ['2026-11-08', 'EXPENSE', 'ELECTRIC ITEM', 10550],
-  ['2026-11-08', 'EXPENSE', 'FOODING BILL', 960],
-  ['2026-11-08', 'EXPENSE', 'FOODING BILL', 1700],
-  ['2026-11-08', 'EXPENSE', 'FOODING BILL', 720],
-  ['2026-11-08', 'EXPENSE', 'TRANSPORT BILL', 65000],
-  ['2026-11-08', 'EXPENSE', 'TIFFIN BILL', 650000],
-  ['2026-11-08', 'EXPENSE', 'CONVEYANCE BILL', 1210],
-  ['2026-11-08', 'EXPENSE', 'CONVEYANCE BILL', 5500],
-  ['2026-11-08', 'EXPENSE', 'REPAIR & MAINT', 1240],
-  ['2026-11-08', 'EXPENSE', 'FACTORY MAINT', 510],
-  ['2026-11-08', 'EXPENSE', 'FUEL & LUBRICANT GM', 67665],
-  ['2026-11-08', 'EXPENSE', 'INTERNET BILL', 18000],
-  ['2026-11-08', 'EXPENSE', 'ELECTRIC ITEM', 8100],
-  ['2026-11-09', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 6750],
-  ['2026-11-09', 'EXPENSE', 'FOODING BILL', 16830],
-  ['2026-11-09', 'EXPENSE', 'INTERTAINMENT BILL', 2950],
-  ['2026-11-09', 'EXPENSE', 'INTERTAINMENT BILL-02', 6065],
-  ['2026-11-09', 'EXPENSE', 'CONVEYANCE BILL', 180],
-  ['2026-11-09', 'EXPENSE', 'CONVEYANCE BILL', 43500],
-  ['2026-11-09', 'EXPENSE', 'CONVEYANCE BILL', 8000],
-  ['2026-11-10', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 4320],
-  ['2026-11-10', 'EXPENSE', 'FOODING BILL', 13120],
-  ['2026-11-10', 'EXPENSE', 'INTERTAINMENT BILL', 1050],
-  ['2026-11-10', 'EXPENSE', 'INTERTAINMENT BILL-02', 6765],
-  ['2026-11-10', 'EXPENSE', 'LOCAL ACCESSORIES', 2550],
-  ['2026-11-10', 'EXPENSE', 'CONVEYANCE BILL', 680],
-  ['2026-11-10', 'EXPENSE', 'CONVEYANCE BILL', 200],
-  ['2026-11-10', 'EXPENSE', 'TRANSPORT BILL', 2600],
-  ['2026-11-10', 'EXPENSE', 'TRANSPORT BILL', 2850],
-  ['2026-11-11', 'EXPENSE', 'FOODING BILL', 8000],
-  ['2026-11-11', 'EXPENSE', 'INTERTAINMENT BILL', 2400],
-  ['2026-11-11', 'EXPENSE', 'INTERTAINMENT BILL-02', 6880],
-  ['2026-11-11', 'EXPENSE', 'REPAIR & MAINT', 1540],
-  ['2026-11-11', 'EXPENSE', 'REPAIR & MAINT', 1000],
-  ['2026-11-11', 'EXPENSE', 'REPAIR & MAINT', 9000],
-  ['2026-11-11', 'EXPENSE', 'REPAIR & MAINT', 15000],
-  ['2026-11-11', 'EXPENSE', 'FACTORY MAINT', 6200],
-  ['2026-11-11', 'EXPENSE', 'REPAIR & MAINT', 400],
-  ['2026-11-11', 'EXPENSE', 'REPAIR & MAINT', 200],
-  ['2026-11-11', 'EXPENSE', 'FACTORY MAINT', 10500],
-  ['2026-11-11', 'EXPENSE', 'FACTORY MAINT', 3000],
-  ['2026-11-11', 'EXPENSE', 'FACTORY MAINT', 6000],
-  ['2026-11-11', 'EXPENSE', 'CONVEYANCE BILL', 825],
-  ['2026-11-11', 'EXPENSE', 'CONVEYANCE BILL', 36500],
-  ['2026-11-12', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 5400],
-  ['2026-11-12', 'EXPENSE', 'FOODING BILL', 19740],
-  ['2026-11-12', 'EXPENSE', 'INTERTAINMENT BILL', 2000],
-  ['2026-11-12', 'EXPENSE', 'INTERTAINMENT BILL-02', 3930],
-  ['2026-11-12', 'EXPENSE', 'TRANSPORT BILL', 1000],
-  ['2026-11-12', 'EXPENSE', 'TRANSPORT BILL', 9000],
-  ['2026-11-12', 'EXPENSE', 'MEDICAL BILL', 4110],
-  ['2026-11-14', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 5670],
-  ['2026-11-14', 'EXPENSE', 'FOODING BILL', 15780],
-  ['2026-11-14', 'EXPENSE', 'INTERTAINMENT BILL', 2000],
-  ['2026-11-14', 'EXPENSE', 'INTERTAINMENT BILL-02', 3210],
-  ['2026-11-14', 'EXPENSE', 'LOCAL ACCESSORIES', 1600],
-  ['2026-11-14', 'EXPENSE', 'FACTORY MAINT', 300],
-  ['2026-11-14', 'EXPENSE', 'ELECTRIC ITEM', 5260],
-  ['2026-11-14', 'EXPENSE', 'REPAIR & MAINT', 3500],
-  ['2026-11-14', 'EXPENSE', 'CONVEYANCE BILL', 5200],
-  ['2026-11-14', 'EXPENSE', 'CONVEYANCE BILL', 1500],
-  ['2026-11-14', 'EXPENSE', 'CONVEYANCE BILL', 160],
-  ['2026-11-14', 'EXPENSE', 'CONVEYANCE BILL', 3000],
-  ['2026-11-15', 'EXPENSE', 'FUEL & LUBRICANT (GENARETOR)', 108000],
-  ['2026-11-15', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 5940],
-  ['2026-11-15', 'EXPENSE', 'FOODING BILL', 13380],
-  ['2026-11-15', 'EXPENSE', 'INTERTAINMENT BILL', 2960],
-  ['2026-11-15', 'EXPENSE', 'INTERTAINMENT BILL-02', 8170],
-  ['2026-11-15', 'EXPENSE', 'CONVEYANCE BILL', 330],
-  ['2026-11-16', 'EXPENSE', 'FOODING BILL', 16510],
-  ['2026-11-16', 'EXPENSE', 'INTERTAINMENT BILL', 1110],
-  ['2026-11-16', 'EXPENSE', 'INTERTAINMENT BILL-02', 3995],
-  ['2026-11-16', 'EXPENSE', 'CONVEYANCE BILL', 412],
-  ['2026-11-17', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 6100],
-  ['2026-11-17', 'EXPENSE', 'FOODING BILL', 12900],
-  ['2026-11-17', 'EXPENSE', 'INTERTAINMENT BILL', 2000],
-  ['2026-11-17', 'EXPENSE', 'INTERTAINMENT BILL-02', 8490],
-  ['2026-11-17', 'EXPENSE', 'CONVEYANCE BILL', 320],
-  ['2026-11-17', 'EXPENSE', 'REPAIR & MAINT', 600],
-  ['2026-11-17', 'EXPENSE', 'CONVEYANCE BILL', 1358],
-  ['2026-11-18', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 6000],
-  ['2026-11-18', 'EXPENSE', 'FOODING BILL', 15830],
-  ['2026-11-18', 'EXPENSE', 'INTERTAINMENT BILL', 2150],
-  ['2026-11-18', 'EXPENSE', 'INTERTAINMENT BILL-02', 3445],
-  ['2026-11-18', 'EXPENSE', 'CONVEYANCE BILL', 820],
-  ['2026-11-18', 'EXPENSE', 'CONVEYANCE BILL', 120],
-  ['2026-11-18', 'EXPENSE', 'CONVEYANCE BILL', 580],
-  ['2026-11-21', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 5545],
-  ['2026-11-21', 'EXPENSE', 'FOODING BILL', 13780],
-  ['2026-11-21', 'EXPENSE', 'INTERTAINMENT BILL', 3350],
-  ['2026-11-21', 'EXPENSE', 'INTERTAINMENT BILL-02', 8175],
-  ['2026-11-21', 'EXPENSE', 'REPAIR & MAINT', 210],
-  ['2026-11-21', 'EXPENSE', 'REPAIR & MAINT', 600],
-  ['2026-11-21', 'EXPENSE', 'REPAIR & MAINT', 3590],
-  ['2026-11-21', 'EXPENSE', 'REPAIR & MAINT', 400],
-  ['2026-11-21', 'EXPENSE', 'REPAIR & MAINT', 19300],
-  ['2026-11-21', 'EXPENSE', 'REPAIR & MAINT', 110815],
-  ['2026-11-21', 'EXPENSE', 'REPAIR & MAINT', 1430],
-  ['2026-11-21', 'EXPENSE', 'CONVEYANCE BILL', 16500],
-  ['2026-11-21', 'EXPENSE', 'CONVEYANCE BILL', 106500],
-  ['2026-11-19', 'CASH', '', 3285668],
-  ['2026-11-19', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 5497],
-  ['2026-11-19', 'EXPENSE', 'FOODING BILL', 18140],
-  ['2026-11-19', 'EXPENSE', 'INTERTAINMENT BILL', 1380],
-  ['2026-11-19', 'EXPENSE', 'INTERTAINMENT BILL-02', 8790],
-  ['2026-11-19', 'EXPENSE', 'CONVEYANCE BILL', 774],
-  ['2026-11-22', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 5400],
-  ['2026-11-22', 'EXPENSE', 'FOODING BILL', 9420],
-  ['2026-11-22', 'EXPENSE', 'INTERTAINMENT BILL', 1050],
-  ['2026-11-22', 'EXPENSE', 'INTERTAINMENT BILL-02', 7895],
-  ['2026-11-22', 'EXPENSE', 'CONVEYANCE BILL', 1000],
-  ['2026-11-22', 'EXPENSE', 'CONVEYANCE BILL', 450],
-  ['2026-11-22', 'EXPENSE', 'FOODING BILL', 2000],
-  ['2026-11-22', 'EXPENSE', 'POST TICKET', 4040],
-  ['2026-11-23', 'EXPENSE', 'FUEL & LUBRICANT (GENARETOR)', 135000],
-  ['2026-11-23', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 6000],
-  ['2026-11-23', 'EXPENSE', 'FOODING BILL', 10490],
-  ['2026-11-23', 'EXPENSE', 'INTERTAINMENT BILL', 2960],
-  ['2026-11-23', 'EXPENSE', 'INTERTAINMENT BILL-02', 5940],
-  ['2026-11-23', 'EXPENSE', 'REPAIR & MAINT', 320],
-  ['2026-11-23', 'EXPENSE', 'MEDICAL BILL', 490],
-  ['2026-11-23', 'EXPENSE', 'TRANSPORT BILL', 3000],
-  ['2026-11-23', 'EXPENSE', 'CONVEYANCE BILL', 6000],
-  ['2026-11-23', 'EXPENSE', 'ELECTRIC BILL', 1607153],
-  ['2026-11-23', 'EXPENSE', 'GAS BILL', 978515],
-  ['2026-11-24', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 3810],
-  ['2026-11-24', 'EXPENSE', 'FOODING BILL', 22930],
-  ['2026-11-24', 'EXPENSE', 'INTERTAINMENT BILL', 1850],
-  ['2026-11-24', 'EXPENSE', 'INTERTAINMENT BILL-02', 9670],
-  ['2026-11-24', 'EXPENSE', 'LOCAL ACCESSORIES', 840],
-  ['2026-11-24', 'EXPENSE', 'CONVEYANCE BILL', 489],
-  ['2026-11-24', 'EXPENSE', 'CONVEYANCE BILL', 600],
-  ['2026-11-24', 'EXPENSE', 'CONVEYANCE BILL', 1120],
-  ['2026-11-24', 'EXPENSE', 'CONVEYANCE BILL', 480],
-  ['2026-11-24', 'EXPENSE', 'CONVEYANCE BILL', 2400],
-  ['2026-11-24', 'EXPENSE', 'CONVEYANCE BILL', 3000],
-  ['2026-11-24', 'EXPENSE', 'CONVEYANCE BILL', 10000],
-  ['2026-11-24', 'EXPENSE', 'CONVEYANCE BILL', 68500],
-  ['2026-11-25', 'EXPENSE', 'FOODING BILL', 13170],
-  ['2026-11-25', 'EXPENSE', 'INTERTAINMENT BILL', 2810],
-  ['2026-11-25', 'EXPENSE', 'INTERTAINMENT BILL-02', 2675],
-  ['2026-11-25', 'EXPENSE', 'CONVEYANCE BILL', 220],
-  ['2026-11-25', 'EXPENSE', 'CONVEYANCE BILL', 380],
-  ['2026-11-25', 'EXPENSE', 'REPAIR & MAINT', 620],
-  ['2026-11-25', 'EXPENSE', 'LOCAL ACCESSORIES', 480],
-  ['2026-11-25', 'EXPENSE', 'MEDICAL BILL', 5020],
-  ['2026-11-25', 'EXPENSE', 'FOODING BILL', 9170],
-  ['2026-11-26', 'EXPENSE', 'FOODING BILL', 20630],
-  ['2026-11-26', 'EXPENSE', 'INTERTAINMENT BILL', 2400],
-  ['2026-11-26', 'EXPENSE', 'INTERTAINMENT BILL-02', 14650],
-  ['2026-11-26', 'EXPENSE', 'REPAIR & MAINT', 70],
-  ['2026-11-26', 'EXPENSE', 'TRANSPORT BILL', 3500],
-  ['2026-11-26', 'EXPENSE', 'CONVEYANCE BILL', 170],
-  ['2026-11-26', 'EXPENSE', 'CONVEYANCE BILL', 3000],
-  ['2026-11-26', 'EXPENSE', 'CONVEYANCE BILL', 77000],
-  ['2026-11-28', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 7350],
-  ['2026-11-28', 'EXPENSE', 'FOODING BILL', 12900],
-  ['2026-11-28', 'EXPENSE', 'INTERTAINMENT BILL', 1700],
-  ['2026-11-28', 'EXPENSE', 'INTERTAINMENT BILL-02', 3020],
-  ['2026-11-28', 'EXPENSE', 'MISS C EXPENSES', 2558],
-  ['2026-11-28', 'EXPENSE', 'REPAIR & MAINT', 100],
-  ['2026-11-28', 'EXPENSE', 'FOODING BILL', 10300],
-  ['2026-11-28', 'EXPENSE', 'CONVEYANCE BILL', 240],
-  ['2026-11-28', 'EXPENSE', 'CONVEYANCE BILL', 120],
-  ['2026-11-28', 'EXPENSE', 'CONVEYANCE BILL', 640],
-  ['2026-11-28', 'EXPENSE', 'CONVEYANCE BILL', 7600],
-  ['2026-11-28', 'EXPENSE', 'CONVEYANCE BILL', 7773],
-  ['2026-11-29', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 6800],
-  ['2026-11-29', 'EXPENSE', 'FOODING BILL', 6430],
-  ['2026-11-29', 'EXPENSE', 'INTERTAINMENT BILL', 1280],
-  ['2026-11-29', 'EXPENSE', 'INTERTAINMENT BILL-02', 5160],
-  ['2026-11-29', 'EXPENSE', 'CONVEYANCE BILL', 730],
-  ['2026-11-30', 'CASH', '', 24000],
-  ['2026-11-30', 'EXPENSE', 'FUEL & LUBRICANT (COVER VAN-2)', 5920],
-  ['2026-11-30', 'CASH', '', 10000],
-  ['2026-11-30', 'EXPENSE', 'FOODING BILL', 18200],
-  ['2026-11-30', 'EXPENSE', 'INTERTAINMENT BILL', 1650],
-  ['2026-11-30', 'EXPENSE', 'INTERTAINMENT BILL-02', 8935],
-  ['2026-11-30', 'EXPENSE', 'FOODING BILL', 28348],
-  ['2026-11-30', 'EXPENSE', 'FACTORY MAINT', 6160],
-  ['2026-11-30', 'EXPENSE', 'ELECTIRC ITEM', 25270],
-  ['2026-11-30', 'EXPENSE', 'FACTORY MAINT', 3390],
-  ['2026-11-30', 'EXPENSE', 'REPAIR & MAINT', 4500],
-  ['2026-11-30', 'EXPENSE', 'REPAIR & MAINT', 2010],
   ['2026-11-30', 'EXPENSE', 'CONVEYANCE BILL', 1080],
   ['2026-11-30', 'EXPENSE', 'CONVEYANCE BILL', 5000],
   ['2026-11-30', 'EXPENSE', 'CONVEYANCE BILL', 7540],
@@ -611,22 +376,22 @@ const createSheet = async (sheetName, factory, title, subtitle, columns) => {
 
   sheet.columns = columns.map((column) => ({ width: column.width }))
 
-  // company name, address, report title, period
-  ;[
-    { text: factory.company, font: { bold: true, size: 16 } },
-    { text: factory.address, font: { size: 10 } },
-    { text: title, font: { bold: true, size: 12 } },
-    { text: subtitle, font: { size: 10 } },
-  ]
-    .filter((line) => line.text)
-    .forEach((line) => {
-      const row = sheet.addRow([line.text])
+    // company name, address, report title, period
+    ;[
+      { text: factory.company, font: { bold: true, size: 16 } },
+      { text: factory.address, font: { size: 10 } },
+      { text: title, font: { bold: true, size: 12 } },
+      { text: subtitle, font: { size: 10 } },
+    ]
+      .filter((line) => line.text)
+      .forEach((line) => {
+        const row = sheet.addRow([line.text])
 
-      sheet.mergeCells(row.number, 1, row.number, columns.length)
+        sheet.mergeCells(row.number, 1, row.number, columns.length)
 
-      row.getCell(1).font = line.font
-      row.getCell(1).alignment = { horizontal: 'center' }
-    })
+        row.getCell(1).font = line.font
+        row.getCell(1).alignment = { horizontal: 'center' }
+      })
 
   const header = sheet.addRow(columns.map((column) => column.header))
 
@@ -803,17 +568,17 @@ const exportSummaryExcel = async ({
 
   sheet.addRow([])
 
-  ;[
-    ['Opening Balance', totals.opening],
-    ['Cash Received', totals.cash],
-    ['Total Expenses', totals.expense],
-    ['Closing Balance', totals.closing],
-  ].forEach(([label, value]) => {
-    const row = sheet.addRow([null, label, null, value])
+    ;[
+      ['Opening Balance', totals.opening],
+      ['Cash Received', totals.cash],
+      ['Total Expenses', totals.expense],
+      ['Closing Balance', totals.closing],
+    ].forEach(([label, value]) => {
+      const row = sheet.addRow([null, label, null, value])
 
-    row.getCell(2).font = { bold: true }
-    row.getCell(4).numFmt = XL_MONEY
-  })
+      row.getCell(2).font = { bold: true }
+      row.getCell(4).numFmt = XL_MONEY
+    })
 
   await downloadWorkbook(workbook, `${fileName}.xlsx`)
 }
@@ -1192,400 +957,7 @@ const ErrorBar = ({ message }) =>
 // ADD PETTY CASH REPORT MODAL
 // --------------------------------------------------
 
-const PettyCashModal = ({ heads, defaultDate, onClose, onSaved }) => {
-  const idRef = useRef(1)
 
-  const nextId = () => {
-    idRef.current += 1
-    return idRef.current
-  }
-
-  const [date, setDate] = useState(defaultDate)
-  const [opening, setOpening] = useState('')
-
-  const [cashRows, setCashRows] = useState([])
-
-  const [expenseRows, setExpenseRows] = useState([
-    { id: 1, head: '', amount: '', comments: '' },
-  ])
-
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    const handleKey = (event) => {
-      if (event.key === 'Escape') onClose()
-    }
-
-    document.addEventListener('keydown', handleKey)
-
-    return () => document.removeEventListener('keydown', handleKey)
-  }, [onClose])
-
-  const cashTotal = cashRows.reduce((sum, row) => sum + num(row.amount), 0)
-
-  const expenseTotal = expenseRows.reduce(
-    (sum, row) => sum + num(row.amount),
-    0,
-  )
-
-  const addCashRow = () =>
-    setCashRows((previous) => [
-      ...previous,
-      { id: nextId(), amount: '', comments: '' },
-    ])
-
-  const addExpenseRow = () =>
-    setExpenseRows((previous) => [
-      ...previous,
-      { id: nextId(), head: '', amount: '', comments: '' },
-    ])
-
-  const updateCash = (id, field, value) =>
-    setCashRows((previous) =>
-      previous.map((row) =>
-        row.id === id ? { ...row, [field]: value } : row,
-      ),
-    )
-
-  const updateExpense = (id, field, value) =>
-    setExpenseRows((previous) =>
-      previous.map((row) =>
-        row.id === id ? { ...row, [field]: value } : row,
-      ),
-    )
-
-  const removeCash = (id) =>
-    setCashRows((previous) => previous.filter((row) => row.id !== id))
-
-  const removeExpense = (id) =>
-    setExpenseRows((previous) =>
-      previous.length === 1
-        ? [{ id: nextId(), head: '', amount: '', comments: '' }]
-        : previous.filter((row) => row.id !== id),
-    )
-
-  const handleSave = () => {
-    setError('')
-
-    if (!date) {
-      setError('Please select a date.')
-      return
-    }
-
-    let openingBalance = null
-
-    if (opening.trim() !== '') {
-      openingBalance = Number(opening)
-
-      if (!Number.isFinite(openingBalance) || openingBalance < 0) {
-        setError('Opening balance must be a valid number.')
-        return
-      }
-    }
-
-    const cashReceived = []
-
-    for (let i = 0; i < cashRows.length; i += 1) {
-      const row = cashRows[i]
-
-      if (row.amount === '' && !row.comments.trim()) continue
-
-      const amount = Number(row.amount)
-
-      if (!(amount > 0)) {
-        setError(`Cash received row ${i + 1}: enter a valid amount.`)
-        return
-      }
-
-      cashReceived.push({
-        amount,
-        comments: row.comments.trim(),
-      })
-    }
-
-    const expenses = []
-
-    for (let i = 0; i < expenseRows.length; i += 1) {
-      const row = expenseRows[i]
-
-      if (!row.head.trim() && row.amount === '' && !row.comments.trim()) {
-        continue
-      }
-
-      const head = normalizeHead(row.head)
-      const amount = Number(row.amount)
-
-      if (!head) {
-        setError(`Expense row ${i + 1}: enter the expense name.`)
-        return
-      }
-
-      if (!(amount > 0)) {
-        setError(`Expense row ${i + 1}: enter a valid amount.`)
-        return
-      }
-
-      expenses.push({
-        head,
-        amount,
-        comments: row.comments.trim(),
-      })
-    }
-
-    if (
-      openingBalance === null &&
-      cashReceived.length === 0 &&
-      expenses.length === 0
-    ) {
-      setError('Add an opening balance, cash received or at least one expense.')
-      return
-    }
-
-    onSaved(date, { openingBalance, cashReceived, expenses })
-  }
-
-  const inputClass =
-    'w-full text-sm border border-slate-300 rounded-lg px-3 py-2 bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-400'
-
-  return (
-    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/50 p-3">
-      <div className="bg-white w-full max-w-3xl max-h-[92vh] rounded-xl shadow-2xl border border-slate-300 flex flex-col">
-        {/* MODAL HEADER */}
-
-        <div className="flex items-center justify-between px-5 py-3 border-b border-slate-200 bg-slate-50 rounded-t-xl">
-          <div className="flex items-center gap-2 text-slate-900">
-            <Wallet size={20} className="text-amber-600" />
-
-            <h3 className="text-base font-bold">Add Petty Cash Report</h3>
-          </div>
-
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-full text-slate-500 hover:bg-slate-200"
-            aria-label="Close"
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        {/* MODAL BODY */}
-
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
-          <ErrorBar message={error} />
-
-          <datalist id="petty-cash-heads">
-            {heads.map((head) => (
-              <option key={head} value={head} />
-            ))}
-          </datalist>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Date
-              </label>
-
-              <input
-                type="date"
-                value={date}
-                onChange={(event) => setDate(event.target.value)}
-                className={inputClass}
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Opening Balance (optional)
-              </label>
-
-              <input
-                type="number"
-                min="0"
-                step="any"
-                value={opening}
-                onChange={(event) => setOpening(event.target.value)}
-                placeholder="Empty = previous day's closing balance"
-                className={inputClass}
-              />
-            </div>
-          </div>
-
-          {/* CASH RECEIVED */}
-
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <h4 className="text-sm font-bold text-slate-800 flex items-center gap-1.5">
-                <Banknote size={16} className="text-emerald-600" />
-                Cash Received
-              </h4>
-
-              <button
-                onClick={addCashRow}
-                className="flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 px-2.5 py-1.5 rounded-lg border border-emerald-200"
-              >
-                <Plus size={14} />
-                Add Cash
-              </button>
-            </div>
-
-            {cashRows.length === 0 ? (
-              <p className="text-xs text-slate-400 italic">
-                No cash received for this date.
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {cashRows.map((row, index) => (
-                  <div
-                    key={row.id}
-                    className="grid grid-cols-[28px_1fr_1.5fr_32px] gap-2 items-center"
-                  >
-                    <span className="text-xs text-slate-400 text-center">
-                      {index + 1}
-                    </span>
-
-                    <input
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={row.amount}
-                      onChange={(event) =>
-                        updateCash(row.id, 'amount', event.target.value)
-                      }
-                      placeholder="Amount"
-                      className={inputClass}
-                    />
-
-                    <input
-                      type="text"
-                      value={row.comments}
-                      onChange={(event) =>
-                        updateCash(row.id, 'comments', event.target.value)
-                      }
-                      placeholder="Comments"
-                      className={inputClass}
-                    />
-
-                    <button
-                      onClick={() => removeCash(row.id)}
-                      className="p-1.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50"
-                      aria-label="Remove cash row"
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* EXPENSES */}
-
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <h4 className="text-sm font-bold text-slate-800 flex items-center gap-1.5">
-                <Receipt size={16} className="text-red-600" />
-                Expenses
-              </h4>
-
-              <button
-                onClick={addExpenseRow}
-                className="flex items-center gap-1 text-xs font-semibold text-amber-700 hover:bg-amber-50 px-2.5 py-1.5 rounded-lg border border-amber-200"
-              >
-                <Plus size={14} />
-                Add Expense
-              </button>
-            </div>
-
-            <div className="space-y-2">
-              {expenseRows.map((row, index) => (
-                <div
-                  key={row.id}
-                  className="grid grid-cols-[28px_2fr_1fr_1.5fr_32px] gap-2 items-center"
-                >
-                  <span className="text-xs text-slate-400 text-center">
-                    {index + 1}
-                  </span>
-
-                  <input
-                    type="text"
-                    list="petty-cash-heads"
-                    value={row.head}
-                    onChange={(event) =>
-                      updateExpense(row.id, 'head', event.target.value)
-                    }
-                    placeholder="Expense name"
-                    className={inputClass}
-                  />
-
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={row.amount}
-                    onChange={(event) =>
-                      updateExpense(row.id, 'amount', event.target.value)
-                    }
-                    placeholder="Amount"
-                    className={inputClass}
-                  />
-
-                  <input
-                    type="text"
-                    value={row.comments}
-                    onChange={(event) =>
-                      updateExpense(row.id, 'comments', event.target.value)
-                    }
-                    placeholder="Comments"
-                    className={inputClass}
-                  />
-
-                  <button
-                    onClick={() => removeExpense(row.id)}
-                    className="p-1.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50"
-                    aria-label="Remove expense row"
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {/* MODAL FOOTER */}
-
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-3 border-t border-slate-200 bg-slate-50 rounded-b-xl">
-          <div className="flex items-center gap-4 text-xs font-semibold">
-            <span className="text-emerald-700">
-              Cash: {fmtMoney(cashTotal)}
-            </span>
-
-            <span className="text-red-700">
-              Expenses: {fmtMoney(expenseTotal)}
-            </span>
-          </div>
-
-          <div className="flex items-center justify-end gap-2">
-            <button
-              onClick={onClose}
-              className="text-sm font-medium text-slate-700 hover:bg-slate-200 px-4 py-2 rounded-lg border border-slate-300 bg-white"
-            >
-              Cancel
-            </button>
-
-            <button
-              onClick={handleSave}
-              className="flex items-center gap-1.5 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 px-4 py-2 rounded-lg shadow-sm"
-            >
-              <Save size={15} />
-              Save
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
 
 // --------------------------------------------------
 // ONE FACTORY (same design for every factory)
@@ -2055,11 +1427,10 @@ const FactoryPettyCash = ({ factory, factoryTabs }) => {
             <button
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
-              className={`flex items-center gap-1.5 text-sm font-semibold px-4 py-1.5 -mb-px border-b-2 transition ${
-                active
-                  ? 'border-amber-600 text-amber-700'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
+              className={`flex items-center gap-1.5 text-sm font-semibold px-4 py-1.5 -mb-px border-b-2 transition ${active
+                ? 'border-amber-600 text-amber-700'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
             >
               <Icon size={15} />
               {tab.label}
@@ -2085,11 +1456,10 @@ const FactoryPettyCash = ({ factory, factoryTabs }) => {
                   key={preset.key}
                   onClick={() => selectReportPreset(preset.key)}
                   aria-pressed={reportPreset === preset.key}
-                  className={`text-sm font-semibold px-3 py-2 rounded-lg border ${
-                    reportPreset === preset.key
-                      ? 'bg-amber-600 border-amber-600 text-white'
-                      : 'bg-slate-50 border-slate-300 text-slate-600 hover:bg-slate-100'
-                  }`}
+                  className={`text-sm font-semibold px-3 py-2 rounded-lg border ${reportPreset === preset.key
+                    ? 'bg-amber-600 border-amber-600 text-white'
+                    : 'bg-slate-50 border-slate-300 text-slate-600 hover:bg-slate-100'
+                    }`}
                 >
                   {preset.label}
                 </button>
@@ -2212,9 +1582,8 @@ const FactoryPettyCash = ({ factory, factoryTabs }) => {
                         {lines.map((line, index) => {
                           const first = index === 0
 
-                          const cellBase = `px-3 py-2 border-b border-r border-slate-200 align-middle ${
-                            first ? 'border-t-2 border-t-slate-300' : ''
-                          }`
+                          const cellBase = `px-3 py-2 border-b border-r border-slate-200 align-middle ${first ? 'border-t-2 border-t-slate-300' : ''
+                            }`
 
                           return (
                             <tr
@@ -2336,11 +1705,10 @@ const FactoryPettyCash = ({ factory, factoryTabs }) => {
                 <button
                   key={mode.key}
                   onClick={() => setSummaryMode(mode.key)}
-                  className={`text-sm font-semibold px-4 py-2 ${
-                    summaryMode === mode.key
-                      ? 'bg-amber-600 text-white'
-                      : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
-                  }`}
+                  className={`text-sm font-semibold px-4 py-2 ${summaryMode === mode.key
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
+                    }`}
                 >
                   {mode.label}
                 </button>
@@ -2587,23 +1955,22 @@ const AccExpensess = () => {
 
   // factory tabs: shown below the quick summary cards of every factory
   const factoryTabs = (
-      <div className="mb-2 grid grid-cols-2 lg:grid-cols-4 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
-        {FACTORIES.map((factory) => (
-          <button
-            key={factory.key}
-            onClick={() => setActiveFactory(factory.key)}
-            aria-pressed={activeFactory === factory.key}
-            className={`flex items-center justify-center gap-1.5 text-sm font-semibold px-3 py-1.5 rounded-lg transition ${
-              activeFactory === factory.key
-                ? 'bg-amber-600 text-white shadow-sm'
-                : 'text-slate-600 hover:bg-white hover:text-slate-900'
+    <div className="mb-2 grid grid-cols-2 lg:grid-cols-4 gap-1 rounded-xl border border-slate-200 bg-slate-100 p-1">
+      {FACTORIES.map((factory) => (
+        <button
+          key={factory.key}
+          onClick={() => setActiveFactory(factory.key)}
+          aria-pressed={activeFactory === factory.key}
+          className={`flex items-center justify-center gap-1.5 text-sm font-semibold px-3 py-1.5 rounded-lg transition ${activeFactory === factory.key
+            ? 'bg-amber-600 text-white shadow-sm'
+            : 'text-slate-600 hover:bg-white hover:text-slate-900'
             }`}
-          >
-            <Building2 size={15} className="shrink-0" />
-            {factory.name}
-          </button>
-        ))}
-      </div>
+        >
+          <Building2 size={15} className="shrink-0" />
+          {factory.name}
+        </button>
+      ))}
+    </div>
   )
 
   return (

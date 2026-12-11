@@ -45,7 +45,7 @@ import PurchaseOrderStatus from "../pages/yarns/PurchaseOrderStatus";
 import MovementSpinning from "../pages/yarns/MovementSpinning";
 import NewOrder from "../pages/workOrders/NewOrder";
 import UploadFile from "../pages/upload/Upload";
-import PartyStockGlance from "../pages/mis/party.stock/GlanceReport";
+import PartyStockGlance from "../pages/mis/party.stock/PartyStock";
 import QuarterlyBalance from "../pages/mis/QuaterlyBalanceRep";
 import PrivateRoutes from "../components/private.routes/PrivateRoute";
 import DailyTransaction from "../pages/mis/party.stock/DailyTransaction";

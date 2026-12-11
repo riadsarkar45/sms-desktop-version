@@ -13,12 +13,23 @@ const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct
    NEW LOCATIONS & METRICS
    =================================================================== */
 const YARN_STORE_KEY = "yarnStoreOrder";
-const YARN_STORE_METRICS = {
-    yarnReceived: ["yarnreceived"],
-    yarnIssued: ["yarnissued"],
-    yarnReturned: ["yarnreturned"],
-};
 const OPTIONAL_KEYS = new Set([YARN_STORE_KEY, "finishFabric"]);
+
+/* yarn warehouse stock comes from the yarn stock status API (PI/LC-wise table) */
+const YARN_STOCK_API = "/api/yarn-stock/table";
+/* same START_DATE as the Yarn Stock Status page (assign / delivery / return counted from this date) */
+const YARN_STOCK_START_DATE = "2026-11-21";
+
+/* field names of /api/yarn-stock/table rows (same fields the Yarn Stock Status page reads).
+   Aliases are matched after norm() (lowercase, no spaces / symbols). */
+const YARN_STOCK_FIELDS = {
+    yarnReceived: ["received", "yarnreceived", "yarnreceivedqty", "receivedqty"],
+    returnSpinning: ["returnspinning", "returntospinning"],
+    yarnIssued: ["deliveryknitting", "yarndeliveryqtyknitting", "yarndeliveryqty", "yarnissued"],
+    yarnReturned: ["returnfromknitting", "returnreceivedqtyknitting", "returnreceivedqty", "yarnreturned"],
+    deliveryForYd: ["deliveryforyd"],
+    returnFromYd: ["returnfromyd"],
+};
 
 /* tabs that should send orderType to the pivot API */
 const ORDER_TYPE_KEYS = new Set(["knittingOrder", "dyeingOrder", "aopOrder", "yarnDyeingOrder"]);
@@ -69,6 +80,48 @@ const extractBody = (res) => {
         return data.data;
     }
     return data || {};
+};
+
+/* rows of an API body: data / rows / table */
+const pickRows = (body) => {
+    if (Array.isArray(body?.data)) return body.data;
+    if (Array.isArray(body?.rows)) return body.rows;
+    if (Array.isArray(body?.table)) return body.table;
+    return [];
+};
+
+/* number from a value that may be written like "1,234.50" */
+const numOf = (v) => {
+    if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+    const n = Number(String(v ?? "").replace(/,/g, "").trim());
+    return Number.isFinite(n) ? n : 0;
+};
+
+/* reads one number from a yarn stock row: first alias that exists on the row */
+const pickField = (normRow, aliases) => {
+    for (const a of aliases) {
+        if (normRow[a] !== undefined && normRow[a] !== null && normRow[a] !== "") return numOf(normRow[a]);
+    }
+    return 0;
+};
+
+/* one yarn stock row -> the numbers the Glance needs (same rules as the Yarn Stock Status page) */
+const yarnRowMetrics = (row) => {
+    const n = {};
+    Object.keys(row || {}).forEach((k) => {
+        n[norm(k)] = row[k];
+    });
+    const m = {};
+    Object.entries(YARN_STOCK_FIELDS).forEach(([k, aliases]) => {
+        m[k] = pickField(n, aliases);
+    });
+    // physical stock: backend value first (includes yarn dye delivery / return), formula as fallback
+    const calc = row?.calculatedPhysicalBalance;
+    m.partyStock =
+        calc !== undefined && calc !== null && calc !== ""
+            ? numOf(calc)
+            : m.yarnReceived - m.returnSpinning - m.yarnIssued - m.deliveryForYd + m.yarnReturned + m.returnFromYd;
+    return m;
 };
 
 const getZoom = (el) => {
@@ -309,9 +362,42 @@ const deriveAop = (m) => ({
 const deriveYd = (m) => ({
     partyStock: round2(m.ydDelivery - m.ydReturn - m.ydReceived),
 });
-const deriveStore = (m) => ({
-    partyStock: round2(m.yarnReceived + m.yarnReturned - m.yarnIssued),
-});
+
+/* yarn warehouse: rows of /api/yarn-stock/table (PI / LC / Lot wise) added up per SUPPLIER,
+   so the tab lists suppliers the same way the other tabs list factories.
+   Store Stock = physical stock of the Yarn Stock Status page. */
+const YARN_STORE_SUM_KEYS = ["yarnReceived", "returnSpinning", "yarnIssued", "yarnReturned", "partyStock"];
+
+const yarnStoreBuild = (ds) => {
+    const list = Array.isArray(ds[YARN_STORE_KEY]) ? ds[YARN_STORE_KEY] : [];
+    if (!list.length) return [];
+    const bySupplier = new Map();
+    list.forEach((row) => {
+        const name = String(row?.supplierName ?? "").trim() || "(No Supplier)";
+        const key = name.toLowerCase();
+        if (!bySupplier.has(key)) {
+            const empty = {};
+            YARN_STORE_SUM_KEYS.forEach((k) => (empty[k] = 0));
+            bySupplier.set(key, { factoryName: name, ...empty });
+        }
+        const entry = bySupplier.get(key);
+        const m = yarnRowMetrics(row);
+        YARN_STORE_SUM_KEYS.forEach((k) => {
+            entry[k] += m[k] || 0;
+        });
+    });
+    const rows = [];
+    bySupplier.forEach((entry) => {
+        const m = {};
+        YARN_STORE_SUM_KEYS.forEach((k) => {
+            entry[k] = round2(entry[k]);
+            m[k] = entry[k];
+        });
+        if (!hasActivity(m)) return;
+        rows.push(entry);
+    });
+    return rows.sort((x, y) => x.factoryName.toLowerCase().localeCompare(y.factoryName.toLowerCase()));
+};
 
 const KNITTING_TAB = {
     key: "knittingOrder",
@@ -381,7 +467,7 @@ const AOP_TAB = {
 
 const YARN_DYE_TAB = {
     key: "yarnDyeingOrder",
-    label: "Yarn Stock (Y/D)",
+    label: "Yarn Dyeing ",
     title: "Yarn Stock (Y/D) - Yarn Dyeing Party Stock",
     fileName: "Yarn_Stock_YD",
     unit: "factories",
@@ -404,20 +490,23 @@ const YARN_DYE_TAB = {
 const YARN_STORE_TAB = {
     key: "yarnStore",
     label: "Yarn Store Stock",
-    title: "Yarn Store Stock",
+    title: "Yarn Store Stock (Supplier Wise)",
     fileName: "Yarn_Store_Stock",
-    unit: "stores",
+    unit: "suppliers",
     Component: StaticBody,
+    noPivot: true,
     needs: [YARN_STORE_KEY],
-    sumKeys: Object.keys(YARN_STORE_METRICS),
-    derive: deriveStore,
-    build: standardBuild(YARN_STORE_KEY, YARN_STORE_METRICS, deriveStore),
+    sumKeys: YARN_STORE_SUM_KEYS,
+    // every column (stock too) is a plain sum of the supplier rows
+    derive: () => ({}),
+    build: yarnStoreBuild,
     columns: [
         { key: "serial", label: "SL", kind: "serial" },
-        { key: "factoryName", label: "Store / Location", kind: "text" },
+        { key: "factoryName", label: "Supplier Name", kind: "text" },
         { key: "yarnReceived", label: "Yarn Received", kind: "num" },
-        { key: "yarnIssued", label: "Yarn Issued", kind: "num" },
-        { key: "yarnReturned", label: "Yarn Returned", kind: "num" },
+        { key: "returnSpinning", label: "Return To Spinning", kind: "num" },
+        { key: "yarnIssued", label: "Delivery (Knitting)", kind: "num" },
+        { key: "yarnReturned", label: "Return (Knitting)", kind: "num" },
         { key: "partyStock", label: "Store Stock", kind: "stock" },
     ],
 };
@@ -490,37 +579,37 @@ const SUMMARY_TAB = {
 
         return [
             {
-                id: "store", tabKey: YARN_STORE_TAB.key, label: "Yarn Store Stock", factories: s.length,
+                id: "store", tabKey: YARN_STORE_TAB.key, label: "YARN STOCK (WARE-HOUSE)", factories: s.length,
                 opening: openStore,
                 delivery: sumOf(s, "yarnIssued"), ret: sumOf(s, "yarnReturned"), received: sumOf(s, "yarnReceived"),
                 finishReceived: 0, stock: round2(openStore + sumOf(s, "partyStock")),
             },
             {
-                id: "yarn", tabKey: KNITTING_TAB.key, label: "Yarn Stock (Knitting)", factories: k.length,
+                id: "yarn", tabKey: KNITTING_TAB.key, label: "KNITTING STOCK (GRIGE & YARN)", factories: k.length,
                 opening: openYarn,
                 delivery: sumOf(k, "yarnDelivery"), ret: sumOf(k, "yarnReturn"), received: sumOf(k, "greyReceived"),
                 finishReceived: 0, stock: round2(openYarn + sumOf(k, "partyStock")),
             },
             {
-                id: "yd", tabKey: YARN_DYE_TAB.key, label: "Yarn Stock (Y/D)", factories: y.length,
+                id: "yd", tabKey: YARN_DYE_TAB.key, label: "YARN DYED STOCK (YARN)", factories: y.length,
                 opening: openYd,
                 delivery: sumOf(y, "ydDelivery"), ret: sumOf(y, "ydReturn"), received: sumOf(y, "ydReceived"),
                 finishReceived: sumOf(y, "ydFinish"), stock: round2(openYd + sumOf(y, "partyStock")),
             },
             {
-                id: "dyeing", tabKey: DYEING_TAB.key, label: "Dyeing Stock", factories: d.length,
+                id: "dyeing", tabKey: DYEING_TAB.key, label: "DYEING STOCK (GRIGE & FINISH)", factories: d.length,
                 opening: openDye,
                 delivery: sumOf(d, "greyDelivery"), ret: sumOf(d, "greyReturn"), received: sumOf(d, "greyReceived"),
                 finishReceived: sumOf(d, "finishReceived"), stock: round2(openDye + sumOf(d, "partyStock")),
             },
             {
-                id: "aop", tabKey: AOP_TAB.key, label: "AOP Stock", factories: a.length,
+                id: "aop", tabKey: AOP_TAB.key, label: "AOP STOCK (GRIGE & FINISH)", factories: a.length,
                 opening: openAop,
                 delivery: sumOf(a, "sentForAop"), ret: sumOf(a, "returnFromAop"), received: sumOf(a, "receivedFromAop"),
                 finishReceived: sumOf(a, "finishReceived"), stock: round2(openAop + sumOf(a, "partyStock")),
             },
             {
-                id: "finish", tabKey: FINISH_TAB.key, label: "Finish Fabric Stock", factories: f.length,
+                id: "finish", tabKey: FINISH_TAB.key, label: "FINISH FAB. STOCK (IN-HOUSE)", factories: f.length,
                 opening: openFinish,
                 delivery: 0, ret: 0, received: 0,
                 finishReceived: finishTotal, stock: round2(openFinish + finishTotal),
@@ -2583,6 +2672,8 @@ const MonthPicker = ({ options, selected, onApply }) => {
    =================================================================== */
 const TABS = [SUMMARY_TAB, YARN_STORE_TAB, KNITTING_TAB, YARN_DYE_TAB, DYEING_TAB, AOP_TAB, FINISH_TAB];
 
+const UNIT_LABEL = { "stock types": "Stock types", suppliers: "Suppliers", stores: "Stores", factories: "Factories" };
+
 const textOf = (col, row) => {
     const v = row[col.key];
     if (col.kind === "text") return String(v ?? "");
@@ -2698,8 +2789,21 @@ const PartyStockGlance = () => {
             const warns = [];
             const tolerant = tab.key === "summary";
 
-            const fetchOne = async (orderKey, query) => {
+            const fetchOne = async (orderKey, query, isOpening = false) => {
                 try {
+                    // yarn warehouse stock: yarn stock status API with the same fromDate as the
+                    // Yarn Stock Status page; it has no "opening" snapshot, so the opening pass returns nothing
+                    if (orderKey === YARN_STORE_KEY) {
+                        if (isOpening) return { data: [] };
+                        const resY = await axiosSecure.get(YARN_STOCK_API, {
+                            params: { fromDate: YARN_STOCK_START_DATE },
+                        });
+                        const bodyY = extractBody(resY);
+                        if (bodyY.success === false || (bodyY.type && bodyY.type !== "success")) {
+                            throw new Error(bodyY.message || "API returned an error");
+                        }
+                        return bodyY;
+                    }
                     const res = await axiosSecure.get(`/api/mis-party-stock/${orderKey}${query}`);
                     const body = extractBody(res);
                     if (body.success === false || (body.type && body.type !== "success")) {
@@ -2718,7 +2822,7 @@ const PartyStockGlance = () => {
             const [bodies, openBodies] = await Promise.all([
                 Promise.all(tab.needs.map((orderKey) => fetchOne(orderKey, qs ? `?${qs}` : ""))),
                 needOpening
-                    ? Promise.all(tab.needs.map((orderKey) => fetchOne(orderKey, openQs)))
+                    ? Promise.all(tab.needs.map((orderKey) => fetchOne(orderKey, openQs, true)))
                     : Promise.resolve([]),
             ]);
 
@@ -2726,14 +2830,14 @@ const PartyStockGlance = () => {
             const monthMap = new Map();
             tab.needs.forEach((orderKey, i) => {
                 const body = bodies[i];
-                next[orderKey] = Array.isArray(body.data) ? body.data : [];
+                next[orderKey] = pickRows(body);
                 if (Array.isArray(body.months)) body.months.forEach((mo) => monthMap.set(mo.key, mo));
             });
 
             const nextOpen = {};
             if (needOpening) {
                 tab.needs.forEach((orderKey, i) => {
-                    nextOpen[orderKey] = Array.isArray(openBodies[i]?.data) ? openBodies[i].data : [];
+                    nextOpen[orderKey] = pickRows(openBodies[i]);
                 });
             }
 
@@ -2875,7 +2979,8 @@ const PartyStockGlance = () => {
             const s = ws.getCell(2, 1);
             s.value =
                 `Generated: ${new Date().toLocaleString("en-GB")}   |   ` +
-                `${cfg.unit === "stock types" ? "Stock types" : cfg.unit === "stores" ? "Stores" : "Factories"}: ${filteredRows.length} of ${allRows.length}` +
+                `${UNIT_LABEL[cfg.unit] || "Factories"}: ${filteredRows.length} of ${allRows.length}` +
+                (cfg.key === "yarnStore" ? `   |   Yarn Stock Status (from ${fmtYmd(YARN_STOCK_START_DATE)})` : "") +
                 (periodText ? `   |   Period (challan date): ${periodText}` : "") +
                 (monthLabels ? `   |   Months: ${monthLabels}` : "") +
                 (openingText ? `   |   ${openingText}` : "") +
@@ -2967,14 +3072,15 @@ const PartyStockGlance = () => {
     };
 
     const openCol = openFilter ? columns.find((c) => c.key === openFilter.key) : null;
-    const countLabel = cfg.unit === "stores" ? "Stores" : "Factories";
+    const countLabel = UNIT_LABEL[cfg.unit] || "Factories";
 
     const isClickableFactoryTab =
-        cfg.detailTab ||
-        cfg.Component === StaticBody ||
-        cfg.Component === KnittingGlance ||
-        cfg.Component === DyeingGlance ||
-        cfg.Component === AopGlance;
+        !cfg.noPivot &&
+        (cfg.detailTab ||
+            cfg.Component === StaticBody ||
+            cfg.Component === KnittingGlance ||
+            cfg.Component === DyeingGlance ||
+            cfg.Component === AopGlance);
 
     const rowClick = cfg.rowTab
         ? (r) => setActiveKey(r.tabKey)
@@ -3078,6 +3184,7 @@ const PartyStockGlance = () => {
                     </div>
                     <div style={{ fontSize: 12, color: "#6B7280" }}>
                         Date filter works on challan date
+                        {cfg.key === "yarnStore" && ` • Yarn store = Yarn Stock Status (from ${fmtYmd(YARN_STOCK_START_DATE)}, date filter not applied)`}
                         {cfg.rowTab && " • Click a row to open that tab"}
                         {isClickableFactoryTab && " • Click a factory to open Pivot Analysis"}
                         {openingText && ` • ${openingText}`}

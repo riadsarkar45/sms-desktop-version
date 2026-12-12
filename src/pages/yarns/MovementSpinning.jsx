@@ -229,6 +229,7 @@ const MovementSpinning = () => {
   const [committedData, setCommittedData] = useState([]);
   const [draftData, setDraftData] = useState([]);
   const [isDirty, setIsDirty] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [searchInput, setSearchInput] = useState('');
   const [filters, setFilters] = useState({});
   const [openFilterCol, setOpenFilterCol] = useState(null);
@@ -252,7 +253,7 @@ const MovementSpinning = () => {
       .catch((err) => {
         console.error('Error fetching spinning movement data:', err);
       });
-  }, [fetchData]);
+  }, [fetchData, refreshKey]);
 
   const uniqueValues = useMemo(() => {
     const map = {};
@@ -397,7 +398,10 @@ const MovementSpinning = () => {
             <div className="absolute left-3 top-2.5"><IconSearch /></div>
           </div>
 
-          {hasActiveFilter && (
+          <button type="button" onClick={() => setRefreshKey((key) => key + 1)} disabled={loading || isDirty} title={isDirty ? "Save or discard changes before refreshing" : "Refresh spinning movement data"} className="px-3 py-2 bg-white text-gray-700 text-sm font-medium rounded-md hover:bg-gray-100 transition-colors border border-gray-300 disabled:opacity-50">
+            {loading ? "Refreshing..." : "Refresh"}
+          </button>
+                    {hasActiveFilter && (
             <button onClick={handleClear} className="px-4 py-2 bg-gray-100 text-gray-700 text-sm font-medium rounded-md hover:bg-gray-200 transition-colors border border-gray-300 flex items-center gap-1.5">
               <IconX /> Clear
             </button>

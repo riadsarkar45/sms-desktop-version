@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
+import { RefreshCw } from 'lucide-react'
 // import PermissionSection from './PermissionSection'
 // import UseAllUsers from '../allUsers/AllUsers'
 import { useParams } from 'react-router-dom'
@@ -233,7 +234,7 @@ const UserPermission = () => {
     const [successMsg, setSuccessMsg] = useState('')
     const [isSaving, setIsSaving] = useState(false)
 
-    const { allUsers, setOptionalUserId } = UseAllUsers()
+    const { allUsers, setOptionalUserId, refreshUsers, isLoading } = UseAllUsers()
     const { userId } = useParams()
     const axiosPrivate = useAxiosPrivate();
 
@@ -417,6 +418,10 @@ const UserPermission = () => {
 
             {/* Actions */}
             <div className="flex flex-wrap items-center gap-3">
+                <button type="button" onClick={refreshUsers} disabled={isLoading || hasChanges || isSaving} title={hasChanges ? "Save or cancel changes before refreshing" : "Refresh user permissions"} className="inline-flex items-center gap-2 bg-white border border-gray-300 text-gray-700 text-sm font-bold px-5 py-2 rounded-md hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed">
+                    <RefreshCw size={15} className={isLoading ? "animate-spin" : ""} />
+                    {isLoading ? "REFRESHING..." : "REFRESH"}
+                </button>
                 <button
                     type="button"
                     onClick={handleSave}

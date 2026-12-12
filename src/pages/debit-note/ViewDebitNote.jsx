@@ -11,6 +11,7 @@ import {
 } from '@tiptap/extension-table';
 import {
     ArrowLeft,
+    RefreshCw,
     Pencil,
     Printer,
     CheckCircle2,
@@ -163,6 +164,7 @@ const ViewDebitNote = () => {
     const [error, setError] = useState('');
     const [approving, setApproving] = useState(false);
     const [toast, setToast] = useState(null);
+    const [refreshKey, setRefreshKey] = useState(0);
 
     // Read-only editor
     const editor = useEditor({
@@ -233,7 +235,7 @@ const ViewDebitNote = () => {
         loadNote();
 
         return () => controller.abort();
-    }, [axiosSecure, id]);
+    }, [axiosSecure, id, refreshKey]);
 
     // ───────────────────── RENDER SAVED CONTENT ─────────────────────
 
@@ -379,6 +381,16 @@ const ViewDebitNote = () => {
                         )}
                     </div>
 
+                    <button
+                        type="button"
+                        onClick={() => setRefreshKey((key) => key + 1)}
+                        disabled={loading}
+                        title="Refresh debit note"
+                        className="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+                    >
+                        <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
+                        Refresh
+                    </button>
                     {status && (
                         <span
                             className={`text-xs font-semibold px-3 py-1.5 rounded-full border ${

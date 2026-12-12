@@ -307,7 +307,6 @@ const AllOrders = ({ orderType }) => {
                 { header: "SHADE (%)", width: 80, inputName: "shade(%)" },
                 { header: "Y/D COLOR NAME", width: 80, inputName: "y/dColorName" },
                 { header: "COLOR WISE ORDER QTY", width: 80, inputName: "orderColor", isNumeric: true },
-                { header: "PRICE PER KG", width: 80, inputName: "unitePrice", isNumeric: true },
                 { header: "YARN DELIVERY FOR Y/D", width: 80, inputName: "yarnDeliveryForYd", isNumeric: true },
                 { header: "DEL.SHORT & EXCESS", width: 80, inputName: "delShortExcess", isNumeric: true },
                 { header: "YARN RETURN RECEIVED", width: 80, inputName: "yarnReturnReceived", isNumeric: true },
@@ -315,6 +314,10 @@ const AllOrders = ({ orderType }) => {
                 { header: "FINISH YARN RECEIVED", width: 80, inputName: "finishReceived", isNumeric: true },
                 { header: "FINISH RETURN", width: 80, inputName: "finishReturn", isNumeric: true },
                 { header: "YARN STOCK", width: 80, inputName: "yarnStock", isNumeric: true },
+                { header: "PRICE PER KG", width: 80, inputName: "unitePrice", isNumeric: true },
+                { header: "PAYABLE AMOUNT", width: 80, inputName: "payableAmount", isNumeric: true },
+                { header: "PAID BILLING AMOUNT", width: 80, inputName: "paidBillingAmount", isNumeric: true },
+                { header: "PENDING BILLING AMOUNT", width: 80, inputName: "pendingBillingAmount", isNumeric: true },
             );
         } else if (orderType === "aopOrder") {
             cols.push(

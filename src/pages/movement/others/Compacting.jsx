@@ -343,6 +343,9 @@ const Compacting = () => {
             <div style={{ display: "flex", gap: "8px", marginBottom: "16px", alignItems: "center" }}>
                 <input style={{ border: "1px solid #93c5fd", padding: "8px 12px", borderRadius: "6px", minWidth: "250px", outline: "none" }} placeholder="Search by Challan Nos" value={search} onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') handleChallanSearch(); }} />
                 <button style={{ background: "#3b82f6", color: "white", padding: "8px 16px", borderRadius: "6px", border: "none", cursor: "pointer" }} onClick={handleChallanSearch} disabled={searchLoading}>{searchLoading ? "Searching..." : "Search"}</button>
+                <button type="button" onClick={() => { setPage(1); setSearch(""); setSearchError(null); setRefreshKey((key) => key + 1); }} disabled={loading || searchLoading} title="Refresh movement data" style={{ background: "#ffffff", color: "#374151", padding: "8px 16px", borderRadius: "6px", border: "1px solid #d1d5db", cursor: "pointer", opacity: loading ? 0.6 : 1 }}>
+                    {loading ? "Refreshing..." : "Refresh"}
+                </button>
                 {search && <button style={{ background: "#e5e7eb", color: "#374151", padding: "8px 16px", borderRadius: "6px", border: "none", cursor: "pointer" }} onClick={() => { setSearch(""); setSearchError(null); setPage(1); setRefreshKey(prev => prev + 1); }}>Clear Search</button>}
             </div>
             {searchError && <div style={{ padding: "10px", color: "#b91c1c", background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "6px", marginBottom: "12px" }}>{searchError}</div>}

@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Loader, Search, Download, Filter, X, Calendar, ChevronDown } from 'lucide-react';
+import { Loader, Search, Download, Filter, X, Calendar, ChevronDown, RefreshCw } from 'lucide-react';
 import ChallanEditModal from '../../components/modals/ChallanEditModal';
 import useAxiosPrivate from '../../hooks/UseAxiosPrivate';
 import UseDeliveryMonths from './delivery-months/UseDeliveryMonths';
@@ -1826,6 +1826,17 @@ const Aop = () => {
                 >
                     {searchLoading ? <Loader size={16} className="animate-spin" /> : <Search size={16} />}
                     {searchLoading ? "Searching..." : "Search"}
+                </button>
+
+                <button
+                    type="button"
+                    onClick={() => search ? handleChallanSearch() : setRefreshKey((key) => key + 1)}
+                    disabled={initialLoading || loadingMore || searchLoading}
+                    title="Refresh challan data"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: theme.colors.white, color: theme.colors.textMain, padding: "10px 16px", borderRadius: theme.radius, border: `1px solid ${theme.colors.border}`, cursor: "pointer", fontSize: '0.875rem', opacity: initialLoading || loadingMore || searchLoading ? 0.6 : 1, fontFamily: 'inherit' }}
+                >
+                    <RefreshCw size={16} className={initialLoading || loadingMore || searchLoading ? "animate-spin" : ""} />
+                    Refresh
                 </button>
 
                 {search && (

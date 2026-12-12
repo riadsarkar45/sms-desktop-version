@@ -74,6 +74,8 @@ const LOGOUT_PATH = "/dashboard/logout";
 
 // These pages already provide their own data-refresh action.
 const PAGE_REFRESH_EXCLUDED_PATHS = new Set([
+  "/dashboard/home",
+  "/dashboard/system-monitor",
   "/dashboard/knitting-order",
   "/dashboard/style-requirement",
   "/dashboard/asset-summary",
@@ -1253,7 +1255,7 @@ export default function Sidebar() {
             </div>
 
             {/* REFRESH CURRENT PAGE */}
-            {!PAGE_REFRESH_EXCLUDED_PATHS.has(currentKey) && (
+            {!PAGE_REFRESH_EXCLUDED_PATHS.has(currentKey) && !currentKey.startsWith("/dashboard/new-order/") && (
               <button
                 type="button"
                 onClick={handlePageRefresh}

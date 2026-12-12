@@ -3,7 +3,7 @@ import {
   Loader, X, Plus, Trash2, Calendar, Hash, Layers,
   TrendingUp, AlertCircle, Search, CheckCircle2, Filter,
   ChevronRight, ChevronDown as ChevronDownIcon,
-  Check, Factory, Shirt, Scissors, Tag, Info
+  Check, Factory, Shirt, Scissors, Tag, Info, RefreshCw
 } from "lucide-react";
 import { useAuth } from "../../auth/AuthContext";
 import useAxiosPrivate from "../../hooks/UseAxiosPrivate";
@@ -1362,6 +1362,16 @@ export default function SewingContract() {
                 <p className="text-[10px] text-slate-500 mt-0.5">Live breakdown by sewing stage.</p>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={fetchSummary}
+                  disabled={isLoadingRows}
+                  title="Refresh sewing production data"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-[11px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <RefreshCw size={13} className={isLoadingRows ? "animate-spin" : ""} />
+                  {isLoadingRows ? "Refreshing..." : "Refresh"}
+                </button>
                 {simpleActiveCount > 0 && (
                   <button
                     onClick={() => { setFilters({}); setOpenFilterKey(null); }}

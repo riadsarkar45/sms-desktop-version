@@ -34,7 +34,6 @@ import {
   ZoomIn,
   ZoomOut,
   RotateCw,
-  RefreshCw,
   Menu,
   X,
   Pin,
@@ -71,27 +70,6 @@ const ZOOM_STEP = 5;
 
 const HOME_PATH = "/dashboard/home";
 const LOGOUT_PATH = "/dashboard/logout";
-
-// These pages already provide their own data-refresh action.
-const PAGE_REFRESH_EXCLUDED_PATHS = new Set([
-  "/dashboard/home",
-  "/dashboard/system-monitor",
-  "/dashboard/knitting-order",
-  "/dashboard/style-requirement",
-  "/dashboard/asset-summary",
-  "/dashboard/asset-movement",
-  "/dashboard/debit-note/list",
-  "/dashboard/debit-note/requested",
-  "/dashboard/in-transit",
-  "/dashboard/yarndyed/movement",
-  "/dashboard/yarndyed/stock",
-  "/dashboard/mis/party-stock",
-  "/dashboard/mis/daily-transaction",
-  "/dashboard/style/reconciliation",
-  "/dashboard/balance-sheet",
-  "/dashboard/quarterly-balance",
-  "/dashboard/petty-cash",
-]);
 
 // Maximum number of open tabs (the oldest closable tab is closed
 // automatically when this is exceeded, to protect memory).
@@ -374,7 +352,6 @@ export default function Sidebar() {
   // Profile Dropdown State
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const profileRef = useRef(null);
-  const [pageRefreshVersion, setPageRefreshVersion] = useState(0);
 
   // ----------------------------------------------
   // LOGOUT HANDLER
@@ -399,10 +376,6 @@ export default function Sidebar() {
       document.removeEventListener("mousedown", handleClickOutside);
     };
   }, []);
-
-  const handlePageRefresh = () => {
-    setPageRefreshVersion((version) => version + 1);
-  };
 
   const handleLogoutClick = () => {
     setIsProfileOpen(false);
@@ -1254,19 +1227,6 @@ export default function Sidebar() {
               </button>
             </div>
 
-            {/* REFRESH CURRENT PAGE */}
-            {!PAGE_REFRESH_EXCLUDED_PATHS.has(currentKey) && !currentKey.startsWith("/dashboard/new-order/") && (
-              <button
-                type="button"
-                onClick={handlePageRefresh}
-                title="Refresh current page data"
-                aria-label="Refresh current page data"
-                className="rounded-lg p-2 text-slate-600 transition hover:bg-slate-100 disabled:opacity-50"
-              >
-                <RefreshCw size={17} />
-              </button>
-            )}
-
             {/* NOTIFICATIONS */}
 
             <button
@@ -1595,7 +1555,7 @@ export default function Sidebar() {
         <div className="w-full min-w-0">
           {renderedTabs.map((tab) => (
             <TabPane
-              key={`${tab.key}:${tab.key === currentKey ? pageRefreshVersion : 0}`}
+              key={tab.key}
               active={tab.key === currentKey}
               element={pageCache.current[tab.key] ?? null}
             />

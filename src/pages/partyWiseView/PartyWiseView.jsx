@@ -1,4 +1,4 @@
-import { Loader2, Search, X, Filter } from "lucide-react";
+import { Loader2, Search, X, Filter, RefreshCw } from "lucide-react";
 import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import KnittingDetail from "./KnittingDetail";
 import DyeingDetail from "./DyeingDetail";
@@ -407,11 +407,9 @@ const PartyWiseView = () => {
                         {v}
                     </button>
                 ))}
-                {loading && (
-                    <button className="animate-spin text-blue-800">
-                        <Loader2 />
-                    </button>
-                )}
+                <button type="button" onClick={() => selectedFactoryName ? handleFetchDetail(selectedFactoryName) : handleOrderType(selectOrderType)} disabled={loading} title="Refresh party report" className="ml-auto inline-flex items-center gap-1.5 rounded border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                    <RefreshCw size={14} className={loading ? "animate-spin" : ""} /> Refresh
+                </button>
             </div>
 
             {/* Search */}

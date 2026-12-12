@@ -7,6 +7,7 @@ const UseAllUsers = () => {
   const { user } = useAuth();
   const [allUsers, setAllUsers] = useState([]);
   const [optionalUserId, setOptionalUserId] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -38,11 +39,12 @@ const UseAllUsers = () => {
     };
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [optionalUserId]);
+  }, [optionalUserId, refreshKey]);
 
   return {
     allUsers,
     setOptionalUserId,
+    refreshUsers: () => setRefreshKey((key) => key + 1),
   };
 };
 

@@ -687,6 +687,16 @@ const DailySewing = () => {
                     </div>
 
                     <div className="flex items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => fetchSewingData()}
+                            disabled={loading}
+                            title="Refresh production data"
+                            className="flex items-center gap-1 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                        >
+                            <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
+                            {loading ? "Refreshing..." : "Refresh"}
+                        </button>
                         {pendingEditsCount > 0 && (
                             <button
                                 onClick={submitPendingEdits}

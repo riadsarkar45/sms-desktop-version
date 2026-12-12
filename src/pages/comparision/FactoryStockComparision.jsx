@@ -42,6 +42,7 @@ const FactoryComparison = () => {
     const [summary, setSummary] = useState(null);
     const [loading, setLoading] = useState(false);
     const [monthsLoading, setMonthsLoading] = useState(true);
+    const [monthsRefreshKey, setMonthsRefreshKey] = useState(0);
     const [error, setError] = useState("");
     const [filter, setFilter] = useState("ALL");
     const [factoryFilter, setFactoryFilter] = useState("ALL");
@@ -65,7 +66,7 @@ const FactoryComparison = () => {
             }
         };
         fetchMonths();
-    }, [axiosPrivate]);
+    }, [axiosPrivate, monthsRefreshKey]);
 
     const toggleMonth = (month) => {
         if (selectedMonths.includes(month)) {
@@ -168,6 +169,7 @@ const FactoryComparison = () => {
                     <p className="text-sm text-gray-500">Multi-Month Factory Stock Comparison</p>
                 </div>
                 <div className="flex gap-2">
+                    <button onClick={() => setMonthsRefreshKey((key) => key + 1)} disabled={monthsLoading} className="px-3 py-1.5 text-sm rounded border bg-white hover:bg-gray-50 disabled:opacity-50">{monthsLoading ? "Refreshing..." : "Refresh"}</button>
                     <button onClick={handleReset} className="px-3 py-1.5 text-sm rounded border bg-white hover:bg-gray-50">Reset</button>
                     <button onClick={handleExport} disabled={!hasResult} className="px-3 py-1.5 text-sm rounded bg-green-600 text-white hover:bg-green-700 disabled:opacity-50">↓ Export XLSX</button>
                 </div>

@@ -50,6 +50,7 @@ const FactoryComparison = () => {
 
     useEffect(() => {
         const fetchMonths = async () => {
+            setMonthsLoading(true);
             try {
                 const res = await axiosPrivate.get(MONTHS_URL);
                 if (Array.isArray(res.data?.months)) {
@@ -169,7 +170,7 @@ const FactoryComparison = () => {
                     <p className="text-sm text-gray-500">Multi-Month Factory Stock Comparison</p>
                 </div>
                 <div className="flex gap-2">
-                    <button onClick={() => setMonthsRefreshKey((key) => key + 1)} disabled={monthsLoading} className="px-3 py-1.5 text-sm rounded border bg-white hover:bg-gray-50 disabled:opacity-50">{monthsLoading ? "Refreshing..." : "Refresh"}</button>
+                    <button onClick={() => { setMonthsLoading(true); setMonthsRefreshKey((key) => key + 1); }} disabled={monthsLoading} className="px-3 py-1.5 text-sm rounded border bg-white hover:bg-gray-50 disabled:opacity-50">{monthsLoading ? "Refreshing..." : "Refresh"}</button>
                     <button onClick={handleReset} className="px-3 py-1.5 text-sm rounded border bg-white hover:bg-gray-50">Reset</button>
                     <button onClick={handleExport} disabled={!hasResult} className="px-3 py-1.5 text-sm rounded bg-green-600 text-white hover:bg-green-700 disabled:opacity-50">↓ Export XLSX</button>
                 </div>

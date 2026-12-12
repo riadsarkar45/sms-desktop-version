@@ -457,6 +457,17 @@ const DailyFinishing = () => {
                     </div>
 
                     <button
+                        type="button"
+                        onClick={fetchFinishingData}
+                        disabled={loading}
+                        title="Refresh production data"
+                        className="flex items-center gap-1 rounded border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                        <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
+                        {loading ? "Refreshing..." : "Refresh"}
+                    </button>
+                    
+                    <button
                         onClick={() => exportToCSV(filteredData, columns, 'daily-finishing.csv')}
                         className="flex items-center gap-1 rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
                     >

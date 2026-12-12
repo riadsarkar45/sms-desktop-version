@@ -24,6 +24,7 @@ import {
   Pencil,
   AlertCircle,
   Loader2,
+  RefreshCw,
 } from 'lucide-react'
 
 import useAxiosPrivate from '../../hooks/UseAxiosPrivate'
@@ -543,6 +544,7 @@ const StockStatus = () => {
   // invisible element pinned to the screen: its bottom = bottom of the visible screen
   const viewportProbeRef = useRef(null)
   const [fit, setFit] = useState({ height: 480 })
+  const [refreshKey, setRefreshKey] = useState(0)
   // ===============================================
 
   const axiosSecure = useAxiosPrivate()
@@ -627,7 +629,7 @@ const StockStatus = () => {
     return () => {
       cancelled = true
     }
-  }, [axiosSecure])
+  }, [axiosSecure, refreshKey])
 
   // --------------------------------------------------
   // AUTO-FIT MEASURING
@@ -1129,6 +1131,16 @@ const StockStatus = () => {
               PI-wise and LC-wise yarn movement, assignment and balance overview
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => setRefreshKey((key) => key + 1)}
+            disabled={summaryLoading || tableLoading}
+            title="Refresh yarn stock data"
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            <RefreshCw size={15} className={summaryLoading || tableLoading ? "animate-spin" : ""} />
+            Refresh
+          </button>
         </div>
 
         {/* SUMMARY ERROR */}

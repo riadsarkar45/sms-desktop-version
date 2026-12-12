@@ -419,6 +419,7 @@ const PurchaseOrderStatus = () => {
   const [changedIds, setChangedIds] = useState(() => new Set());
   // NEW: table height that adapts to the display size
   const [tableHeight, setTableHeight] = useState(600);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [deleteConfirm, setDeleteConfirm] = useState({ isOpen: false, id: null });
   const axiosPrivate = useAxiosPrivate();
   const [poModal, setPoModal] = useState(null);
@@ -552,7 +553,7 @@ const PurchaseOrderStatus = () => {
       .catch((err) => {
         console.error('Error fetching purchase orders:', err);
       });
-  }, [fetchData]);
+  }, [fetchData, refreshKey]);
 
   const filteredData = useMemo(() => {
     return allData.filter(item => {
@@ -1111,6 +1112,9 @@ const PurchaseOrderStatus = () => {
           {searchInput.length > 0 && (
             <button onClick={handleClear} className="px-4 py-2 bg-gray-100 text-gray-700 text-sm font-medium rounded-md hover:bg-gray-200 transition-colors border border-gray-300 flex items-center gap-1.5"><IconX /> Clear</button>
           )}
+          <button type="button" onClick={() => setRefreshKey((key) => key + 1)} disabled={loading} title="Refresh purchase order data" className="px-3 py-2 bg-white text-gray-700 text-sm font-medium rounded-md hover:bg-gray-100 transition-colors border border-gray-300 disabled:opacity-50">
+            {loading ? "Refreshing..." : "Refresh"}
+          </button>
           <button onClick={openAddPOModal} className="px-3 py-2 bg-emerald-600 text-white text-sm font-medium rounded-md hover:bg-emerald-700 transition-colors flex items-center gap-1.5"><IconPlus /> Add PI</button>
           {/* <button onClick={() => openAddChallanModal(null)} className="px-3 py-2 bg-indigo-600 text-white text-sm font-medium rounded-md hover:bg-indigo-700 transition-colors flex items-center gap-1.5"><IconFilePlus /> Add Challan</button> */}
 

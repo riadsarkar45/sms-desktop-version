@@ -60,6 +60,7 @@ import NeddleUsed from "../pages/auditorTask/NeedleUsed";
 import ProfitlossReport from "../pages/auditorTask/profitLoss";
 import StyleClosing from "../pages/auditorTask/StyleClosing";
 import RentalMc from "../pages/auditorTask/RentalMc";
+import OrderCosts from "../pages/order-costs/OrderCosts";
 
 const routers = createBrowserRouter([
   {
@@ -317,6 +318,10 @@ const routers = createBrowserRouter([
               {
                 path: "rental-mc",
                 element:<RentalMc/>
+              },
+              {
+                path: "order-costing",
+                element:<OrderCosts/>
               },
 
             ],

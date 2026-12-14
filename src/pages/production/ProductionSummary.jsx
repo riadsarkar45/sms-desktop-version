@@ -616,6 +616,9 @@ const ProductionSummary = () => {
                             <button onClick={discardRemarks} className="px-4 py-2 bg-gray-100 border border-gray-400 rounded cursor-pointer text-sm font-semibold hover:bg-gray-200 text-gray-700">Discard</button>
                         </>
                     )}
+                    <button type="button" onClick={productionData} disabled={isLoading} title="Refresh production summary" className="px-4 py-2 bg-white border border-gray-400 rounded cursor-pointer text-sm hover:bg-gray-100 disabled:opacity-50">
+                        {isLoading ? "Refreshing..." : "Refresh"}
+                    </button>
                     <button className="flex items-center gap-1.5 px-4 py-2 bg-green-700 border border-green-900 rounded cursor-pointer text-sm font-semibold text-white hover:bg-green-800 shadow-sm" onClick={exportToCSV}>
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg> Export to CSV
                     </button>

@@ -7,7 +7,7 @@ import { Table, TableRow, TableHeader, TableCell } from '@tiptap/extension-table
 import {
     Bold, Italic, Underline as UnderlineIcon, AlignLeft, AlignCenter, AlignRight,
     List, Table as TableIcon, CalendarDays, Trash2, Rows3, Columns3,
-    Undo2, Redo2, Save, Send, ArrowLeft, Eye,
+    Undo2, Redo2, Save, Send, ArrowLeft, Eye, RefreshCw,
 } from 'lucide-react';
 import useAxiosPrivate from '../../hooks/UseAxiosPrivate';
 
@@ -104,6 +104,7 @@ const EditDebitNote = () => {
     const [busy, setBusy] = useState(false);
     const [dirty, setDirty] = useState(false); // unsaved changes
     const [error, setError] = useState('');
+    const [refreshKey, setRefreshKey] = useState(0);
     const [message, setMessage] = useState('');
 
     const editor = useEditor({
@@ -158,7 +159,7 @@ const EditDebitNote = () => {
         })();
 
         return () => controller.abort();
-    }, [editor, id, axiosSecure]);
+    }, [editor, id, axiosSecure, refreshKey]);
 
     // only editable when the server allows it (creator + Draft/Rejected)
     useEffect(() => {
@@ -266,6 +267,9 @@ const EditDebitNote = () => {
                         <ArrowLeft size={16} />
                     </button>
 
+                    <button type="button" onClick={() => setRefreshKey((key) => key + 1)} disabled={loading || dirty} title={dirty ? "Save or discard your edits before refreshing" : "Refresh debit note"} className="inline-flex items-center gap-2 rounded-md border border-gray-200 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50">
+                        <RefreshCw size={15} className={loading ? "animate-spin" : ""} /> Refresh
+                    </button>
                     <input
                         type="text"
                         value={title}

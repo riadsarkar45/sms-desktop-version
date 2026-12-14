@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { RefreshCw } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import useAxiosPrivate from '../../hooks/UseAxiosPrivate'
 import { useSocket } from '../../hooks/socketProvider/SocketContext'
@@ -15,7 +16,7 @@ const formatDate = (iso) => {
 }
 
 const UserList = () => {
-    const { allUsers } = UseAllUsers()
+    const { allUsers, refreshUsers, isLoading } = UseAllUsers()
     const [users, setUsers] = useState([])
     const [onlineUserIds, setOnlineUserIds] = useState(new Set())
     
@@ -92,6 +93,12 @@ const UserList = () => {
 
     return (
         <div className="bg-white rounded-md shadow-sm border border-gray-200">
+            <div className="flex justify-end border-b border-gray-200 p-3">
+                <button type="button" onClick={refreshUsers} disabled={isLoading} title="Refresh user list" className="inline-flex items-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-gray-50 disabled:opacity-50">
+                    <RefreshCw size={15} className={isLoading ? "animate-spin" : ""} />
+                    {isLoading ? "Refreshing..." : "Refresh"}
+                </button>
+            </div>
             <div className="overflow-x-auto">
                 <table className="w-full border-collapse">
                     <thead>

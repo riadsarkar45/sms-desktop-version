@@ -16,6 +16,7 @@ import {
     Minimize2,
     Filter,
     Factory,
+    RefreshCw,
 } from "lucide-react";
 import { useAuth } from "../../auth/AuthContext";
 
@@ -1004,6 +1005,16 @@ const ContractBilling = () => {
                 <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 space-y-3 print:hidden">
                     <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                         <div className="flex items-center gap-2">
+                <button
+                    type="button"
+                    onClick={() => fetchSummary(true)}
+                    disabled={isRefreshing || isLoading}
+                    title="Refresh billing data"
+                    className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                    <RefreshCw size={15} className={isRefreshing ? "animate-spin" : ""} />
+                    {isRefreshing ? "Refreshing..." : "Refresh"}
+                </button>
                             <span className="text-sm font-semibold text-slate-900">Filter Records</span>
                             {activeColumnFilterCount > 0 && (
                                 <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-xs font-semibold rounded-full bg-amber-100 text-amber-800">

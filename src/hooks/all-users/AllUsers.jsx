@@ -7,6 +7,8 @@ const UseAllUsers = () => {
   const { user } = useAuth();
   const [allUsers, setAllUsers] = useState([]);
   const [optionalUserId, setOptionalUserId] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [isLoading, setIsLoading] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -15,6 +17,7 @@ const UseAllUsers = () => {
       if (!user) return;
 
       try {
+        setIsLoading(true);
         const url = optionalUserId
           ? `/api/all-users/${optionalUserId}`
           : `/api/all-users`;
@@ -28,6 +31,8 @@ const UseAllUsers = () => {
         if (err.name !== "CanceledError" && err.code !== "ERR_CANCELED") {
           console.error("Failed to fetch users:", err);
         }
+      } finally {
+        if (!controller.signal.aborted) setIsLoading(false);
       }
     };
 
@@ -38,11 +43,13 @@ const UseAllUsers = () => {
     };
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [optionalUserId]);
+  }, [optionalUserId, refreshKey]);
 
   return {
     allUsers,
     setOptionalUserId,
+    refreshUsers: () => setRefreshKey((key) => key + 1),
+    isLoading,
   };
 };
 

@@ -723,6 +723,12 @@ export default function Sidebar() {
       permission: "setUserPermission",
       icon: Users,
     },
+    {
+      label: "Style-costing",
+      path: "/dashboard/order-costing",
+      permission: "setUserPermission",
+      icon: Users,
+    },
   ].filter((item) => sections.userManagement?.[item.permission] === true);
 
   const workOrderItems = [

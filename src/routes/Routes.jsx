@@ -61,6 +61,7 @@ import ProfitlossReport from "../pages/auditorTask/profitLoss";
 import StyleClosing from "../pages/auditorTask/StyleClosing";
 import RentalMc from "../pages/auditorTask/RentalMc";
 import OrderCosts from "../pages/order-costs/OrderCosts";
+import ProductionPlanning from "../pages/planning/productionPlanning";
 
 const routers = createBrowserRouter([
   {
@@ -323,6 +324,10 @@ const routers = createBrowserRouter([
                 path: "order-costing",
                 element:<OrderCosts/>
               },
+              {
+                path: "planning",
+                element: <ProductionPlanning/>
+              }
 
             ],
           },

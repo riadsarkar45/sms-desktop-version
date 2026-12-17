@@ -47,6 +47,7 @@ import {
   DollarSign,
   ShipCargoIcon,
   BanknoteArrowDownIcon,
+  Plane,
 } from "lucide-react";
 
 import UseUserRoles from "../hooks/all-users/UseUserRoles";
@@ -727,7 +728,14 @@ export default function Sidebar() {
       label: "Style-costing",
       path: "/dashboard/order-costing",
       permission: "setUserPermission",
-      icon: Users,
+      icon: Shirt,
+    },
+    
+    {
+      label: "Production Planning",
+      path: "/dashboard/planning",
+      permission: "setUserPermission",
+      icon: Shirt,
     },
   ].filter((item) => sections.userManagement?.[item.permission] === true);
 
@@ -1245,6 +1253,8 @@ export default function Sidebar() {
               <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full border-2 border-white bg-red-500" />
             </button>
 
+            
+
             {/* USER PROFILE DROPDOWN */}
 
             <div className="relative" ref={profileRef}>
@@ -1342,6 +1352,7 @@ export default function Sidebar() {
               );
             })}
           </div>
+          
         </nav>
 
         {/* ==================================

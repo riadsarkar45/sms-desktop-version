@@ -1,3 +1,5 @@
+import { useEffect } from "react";
+
 const HoldDialog = ({ reason, onReasonChange, onCancel, onConfirm, busy }) => {
     useEffect(() => {
         const onKey = (e) => {

@@ -293,6 +293,9 @@ const Reconciliation = () => {
     const { sections } = UseUserRoles();
     const wrapperRef = useRef(null);
     const cellRefs = useRef(new Map());
+    const [viewMode, setViewMode] = useState("pending"); // "pending" | "submitted"
+    const isSubmittedView = viewMode === "submitted";
+    const requestIdRef = useRef(0); // lets us ignore stale responses
 
     /* ===== SCROLL LOADING + AUTO-FIT STATE ===== */
     const topRef = useRef(null);                       // buttons + active filters, watched for size changes
@@ -383,22 +386,44 @@ const Reconciliation = () => {
     const STICKY_EDITABLE_FIELDS = [{ key: "manufacturingUnite", label: "MANUFACTURING UNIT" }];
 
     const fetchFilteredData = useCallback(async () => {
+        const requestId = ++requestIdRef.current;
         setIsDataLoading(true);
         try {
             const params = { page: 1, limit: 10000, reconciliation: true };
-            // Backend expects flat filters and handles deep nesting internally
+            if (isSubmittedView) params.submitted = true;
             if (Object.keys(activeFilters).length > 0) {
                 params.filters = JSON.stringify(activeFilters);
             }
+
             const res = await axiosPrivate.get('/api/styles', { params });
-            if (res.data && res.data.data) setReportData(res.data.data);
-            console.log(res.data, "recon data");
+
+            // a newer request was started while this one was running: drop this result
+            if (requestId !== requestIdRef.current) return;
+
+            setReportData(res.data?.data ?? []);
         } catch (err) {
-            console.error("Failed to fetch filtered data:", err);
+            console.error("Failed to fetch data:", err);
         } finally {
-            setIsDataLoading(false);
+            if (requestId === requestIdRef.current) setIsDataLoading(false);
         }
-    }, [activeFilters, axiosPrivate]);
+    }, [activeFilters, isSubmittedView, axiosPrivate]);
+
+    useEffect(() => { fetchFilteredData(); }, [fetchFilteredData]);
+
+    const loadSubmittedReconciliations = async () => {
+        setIsDataLoading(true);
+
+        const params = { page: 1, limit: 10000, reconciliation: true, submitted: true };
+        try {
+
+            const res = await axiosPrivate.get('/api/styles', { params });
+            console.log(res.data);
+            setReportData(res.data.data);
+            setIsDataLoading(false)
+        } catch (err) {
+            console.error("Failed to load submitted reconciliations:", err);
+        }
+    }
 
     useEffect(() => { fetchFilteredData(); }, [fetchFilteredData]);
 
@@ -1619,6 +1644,9 @@ const Reconciliation = () => {
                         <button onClick={fetchFilteredData} disabled={isLoading} className="inline-flex items-center gap-2 px-4 py-2 bg-[#47637a] text-white border border-[#47637a] rounded-lg shadow-sm text-sm font-medium hover:bg-blue-950 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
                             <RefreshCcw size={16} className={isLoading ? "animate-spin" : ""} />
                             Refresh Data
+                        </button>
+                        <button onClick={() => loadSubmittedReconciliations()} disabled={isLoading} className="inline-flex items-center gap-2 px-4 py-2 bg-[#47637a] text-white border border-[#47637a] rounded-lg shadow-sm text-sm font-medium hover:bg-blue-950 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+                            Submitted Reconciliation
                         </button>
                         {
                             sections?.styleRequirements?.balanceSheet && (

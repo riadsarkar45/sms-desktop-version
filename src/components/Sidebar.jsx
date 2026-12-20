@@ -730,6 +730,12 @@ export default function Sidebar() {
       permission: "setUserPermission",
       icon: Shirt,
     },
+    {
+      label: "Mis Dashboard",
+      path: "/dashboard/mis-dashboard",
+      permission: "setUserPermission",
+      icon: Layers3,
+    },
     
     {
       label: "Production Planning",

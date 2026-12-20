@@ -62,6 +62,7 @@ import StyleClosing from "../pages/auditorTask/StyleClosing";
 import RentalMc from "../pages/auditorTask/RentalMc";
 import OrderCosts from "../pages/order-costs/OrderCosts";
 import ProductionPlanning from "../pages/planning/productionPlanning";
+import Misdashboard from "../components/Misdashboard";
 
 const routers = createBrowserRouter([
   {
@@ -327,7 +328,11 @@ const routers = createBrowserRouter([
               {
                 path: "planning",
                 element: <ProductionPlanning/>
-              }
+              },
+              {
+                path: "mis-dashboard",
+                element: <Misdashboard/>
+              },
 
             ],
           },

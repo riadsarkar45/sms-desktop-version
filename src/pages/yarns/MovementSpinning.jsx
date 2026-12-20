@@ -69,6 +69,64 @@ const isLastFrozen = (i) => i === FROZEN_COUNT - 1;
 const FROZEN_EDGE_SHADOW = 'shadow-[2px_0_4px_-2px_rgba(0,0,0,0.25)]';
 const FOOTER_ROW_H = 44;
 
+/* ----------------------------- Daily Yarn Received tab columns ----------------------------- */
+const DAILY_COLUMNS = [
+  { key: 'date', label: 'DATE', width: 130 },
+  { key: 'supplierName', label: 'SUPPLIER NAME', width: 200 },
+  { key: 'piNo', label: 'PI NO', width: 140 },
+  { key: 'lcNo', label: 'L/C NO', width: 140 },
+  { key: 'yarnCount', label: 'YARN COUNT', width: 120 },
+  { key: 'yarnReceived', label: 'YARN RECEIVED', width: 150, numeric: true },
+];
+
+/* ----------------------------- Quick date filter ----------------------------- */
+const QUICK_FILTERS = [
+  { key: 'all', label: 'All' },
+  { key: 'today', label: 'Today' },
+  { key: 'yesterday', label: 'Yesterday' },
+  { key: 'thisWeek', label: 'This Week' },
+  { key: 'lastWeek', label: 'Last Week' },
+  { key: 'thisMonth', label: 'This Month' },
+  { key: 'lastMonth', label: 'Last Month' },
+  { key: 'custom', label: 'Custom' },
+];
+
+// First day of the week: 0 = Sunday, 1 = Monday, 6 = Saturday
+const WEEK_START_DAY = 1;
+
+const pad2 = (n) => String(n).padStart(2, '0');
+const toDayKey = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+
+// Returns { from, to } as 'YYYY-MM-DD' strings (empty string = open ended)
+const getQuickRange = (key, customFrom, customTo) => {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+
+  if (key === 'today') return { from: toDayKey(today), to: toDayKey(today) };
+  if (key === 'yesterday') { const y = addDays(today, -1); return { from: toDayKey(y), to: toDayKey(y) }; }
+  if (key === 'thisWeek' || key === 'lastWeek') {
+    const diff = (today.getDay() - WEEK_START_DAY + 7) % 7;
+    let start = addDays(today, -diff);
+    if (key === 'lastWeek') start = addDays(start, -7);
+    return { from: toDayKey(start), to: toDayKey(addDays(start, 6)) };
+  }
+  if (key === 'thisMonth') {
+    return {
+      from: toDayKey(new Date(today.getFullYear(), today.getMonth(), 1)),
+      to: toDayKey(new Date(today.getFullYear(), today.getMonth() + 1, 0)),
+    };
+  }
+  if (key === 'lastMonth') {
+    return {
+      from: toDayKey(new Date(today.getFullYear(), today.getMonth() - 1, 1)),
+      to: toDayKey(new Date(today.getFullYear(), today.getMonth(), 0)),
+    };
+  }
+  if (key === 'custom') return { from: customFrom || '', to: customTo || '' };
+  return { from: '', to: '' };
+};
+
 const parseNumeric = (val) => {
   if (val === null || val === undefined) return 0;
   const match = String(val).match(/-?\d+(\.\d+)?/);
@@ -234,6 +292,10 @@ const MovementSpinning = () => {
   const [filters, setFilters] = useState({});
   const [openFilterCol, setOpenFilterCol] = useState(null);
   const [filterAnchorRect, setFilterAnchorRect] = useState(null);
+  const [activeTab, setActiveTab] = useState('movement');
+  const [quickFilter, setQuickFilter] = useState('all');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
   const tableScrollRef = useRef(null);
   const { fetchData, loading } = useFetchData();
 
@@ -264,10 +326,29 @@ const MovementSpinning = () => {
     return map;
   }, [draftData]);
 
-  const hasActiveFilter = searchInput.trim() !== '' || Object.keys(filters).length > 0;
+  // Quick date filter range ('YYYY-MM-DD', empty = open ended)
+  const quickRange = useMemo(
+    () => getQuickRange(quickFilter, customFrom, customTo),
+    [quickFilter, customFrom, customTo]
+  );
+  const quickActive = quickFilter !== 'all' && (quickRange.from !== '' || quickRange.to !== '');
+
+  const inQuickRange = (dateVal) => {
+    if (!quickActive) return true;
+    const day = String(dateVal || '').slice(0, 10);
+    if (!day) return false;
+    if (quickRange.from && day < quickRange.from) return false;
+    if (quickRange.to && day > quickRange.to) return false;
+    return true;
+  };
+
+  const hasActiveFilter = searchInput.trim() !== '' || Object.keys(filters).length > 0 || quickActive;
 
   const filteredData = useMemo(() => {
     let result = [...draftData];
+    if (quickActive) {
+      result = result.filter((row) => inQuickRange(row.date));
+    }
     if (searchInput.trim()) {
       const q = searchInput.trim().toLowerCase();
       result = result.filter((row) => COLUMNS.some((col) => String(row[col.key] ?? '').toLowerCase().includes(q)));
@@ -278,7 +359,8 @@ const MovementSpinning = () => {
       }
     });
     return result;
-  }, [draftData, searchInput, filters]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftData, searchInput, filters, quickRange, quickActive]);
 
   const grandTotals = useMemo(() => {
     const totals = {};
@@ -296,6 +378,45 @@ const MovementSpinning = () => {
     return totals;
   }, [filteredData]);
 
+  /* ------------- Daily Yarn Received (Supplier, PI, LC & Count wise) ------------- */
+  const dailyReceivedRows = useMemo(() => {
+    const q = searchInput.trim().toLowerCase();
+    const map = new Map();
+
+    draftData.forEach((row) => {
+      if (row.movementType !== 'Received From Spinning') return;
+      if (!inQuickRange(row.date)) return;
+      if (q && !COLUMNS.some((col) => String(row[col.key] ?? '').toLowerCase().includes(q))) return;
+
+      const dayKey = String(row.date || '').slice(0, 10);
+      const key = [dayKey, row.supplierName, row.piNo, row.lcNo, row.yarnCount].join('||');
+
+      if (!map.has(key)) {
+        map.set(key, {
+          id: key,
+          date: dayKey,
+          supplierName: row.supplierName,
+          piNo: row.piNo,
+          lcNo: row.lcNo,
+          yarnCount: row.yarnCount,
+          yarnReceived: 0,
+        });
+      }
+      map.get(key).yarnReceived += parseNumeric(row.yarnReceived);
+    });
+
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      return String(a.supplierName).localeCompare(String(b.supplierName), undefined, { numeric: true });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftData, searchInput, quickRange, quickActive]);
+
+  const dailyReceivedTotal = useMemo(
+    () => dailyReceivedRows.reduce((sum, row) => sum + row.yarnReceived, 0),
+    [dailyReceivedRows]
+  );
+
   const applyFilter = (colKey, set) => {
     setFilters((prev) => {
       const next = { ...prev };
@@ -306,7 +427,13 @@ const MovementSpinning = () => {
     closeFilter();
   };
 
-  const handleClear = () => { setSearchInput(''); setFilters({}); };
+  const handleClear = () => {
+    setSearchInput('');
+    setFilters({});
+    setQuickFilter('all');
+    setCustomFrom('');
+    setCustomTo('');
+  };
 
   const handleSave = () => {
     setCommittedData(draftData);
@@ -385,6 +512,68 @@ const MovementSpinning = () => {
         </div>
       </div>
 
+      {/* Tabs */}
+      <div className="flex items-end gap-1 mb-3 border-b border-gray-300">
+        <button
+          type="button"
+          onClick={() => { closeFilter(); setActiveTab('movement'); }}
+          className={`px-4 py-2 text-sm font-semibold rounded-t-md border border-b-0 transition-colors ${activeTab === 'movement' ? 'bg-white text-blue-700 border-gray-300 -mb-px' : 'bg-gray-100 text-gray-600 border-transparent hover:bg-gray-200'}`}
+        >
+          Spinning Movement
+        </button>
+        <button
+          type="button"
+          onClick={() => { closeFilter(); setActiveTab('dailyReceived'); }}
+          className={`px-4 py-2 text-sm font-semibold rounded-t-md border border-b-0 transition-colors ${activeTab === 'dailyReceived' ? 'bg-white text-blue-700 border-gray-300 -mb-px' : 'bg-gray-100 text-gray-600 border-transparent hover:bg-gray-200'}`}
+        >
+          Daily Yarn Received
+        </button>
+      </div>
+
+      {/* Quick date filter */}
+      <div className="bg-white p-3 rounded-lg border border-gray-200 shadow-sm mb-3 flex items-center gap-2 flex-wrap">
+        <span className="text-xs font-semibold text-gray-500 uppercase tracking-wide mr-1">Quick Filter:</span>
+        {QUICK_FILTERS.map((q) => (
+          <button
+            key={q.key}
+            type="button"
+            onClick={() => { closeFilter(); setQuickFilter(q.key); }}
+            className={`px-3 py-1.5 text-xs font-semibold rounded-full border transition-colors ${quickFilter === q.key ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'}`}
+          >
+            {q.label}
+          </button>
+        ))}
+        {quickFilter === 'custom' && (
+          <div className="flex items-center gap-2 ml-2 text-xs text-gray-600">
+            <label className="flex items-center gap-1 font-semibold">
+              From
+              <input
+                type="date"
+                value={customFrom}
+                max={customTo || undefined}
+                onChange={(e) => setCustomFrom(e.target.value)}
+                className="px-2 py-1 border border-gray-300 rounded text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </label>
+            <label className="flex items-center gap-1 font-semibold">
+              To
+              <input
+                type="date"
+                value={customTo}
+                min={customFrom || undefined}
+                onChange={(e) => setCustomTo(e.target.value)}
+                className="px-2 py-1 border border-gray-300 rounded text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </label>
+          </div>
+        )}
+        {quickActive && (
+          <span className="ml-auto text-xs font-medium text-blue-700">
+            {quickRange.from ? fmtDate(quickRange.from) : 'Start'} – {quickRange.to ? fmtDate(quickRange.to) : 'Today'}
+          </span>
+        )}
+      </div>
+
       <div className="bg-white p-4 rounded-t-lg border border-gray-200 border-b-0 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm">
         <div className="flex items-center gap-3 flex-1 flex-wrap">
           <div className="relative flex-1 max-w-md">
@@ -431,104 +620,189 @@ const MovementSpinning = () => {
         </div>
       </div>
 
-      <div className="bg-white border border-gray-200 shadow-sm overflow-hidden">
-        <div ref={tableScrollRef} onScroll={closeFilter} className="overflow-x-auto overflow-y-auto max-h-[600px]">
-          <table
-            className="text-sm"
-            style={{ borderCollapse: 'separate', borderSpacing: 0, tableLayout: 'fixed', width: '100%', minWidth: TABLE_MIN_WIDTH }}
-          >
-            <colgroup>
-              {COLUMNS.map((col, i) => (
-                <col key={col.key} style={i === COLUMNS.length - 1 ? undefined : { width: col.width }} />
-              ))}
-            </colgroup>
+      {activeTab === 'movement' && (
+        <>
+          <div className="bg-white border border-gray-200 shadow-sm overflow-hidden">
+            <div ref={tableScrollRef} onScroll={closeFilter} className="overflow-x-auto overflow-y-auto max-h-[600px]">
+              <table
+                className="text-sm"
+                style={{ borderCollapse: 'separate', borderSpacing: 0, tableLayout: 'fixed', width: '100%', minWidth: TABLE_MIN_WIDTH }}
+              >
+                <colgroup>
+                  {COLUMNS.map((col, i) => (
+                    <col key={col.key} style={i === COLUMNS.length - 1 ? undefined : { width: col.width }} />
+                  ))}
+                </colgroup>
 
-            <thead>
-              <tr>
-                {COLUMNS.map((col, i) => {
-                  const isFiltered = !!filters[col.key];
-                  const frozen = isFrozen(i);
-                  return (
-                    <th
-                      key={col.key}
-                      className={`sticky top-0 ${frozen ? 'z-40' : 'z-30'} border-b border-r border-gray-300 px-2 py-3 text-left font-bold text-gray-700 uppercase text-xs align-top bg-gray-100 ${isLastFrozen(i) ? FROZEN_EDGE_SHADOW : ''}`}
-                      style={frozen ? { left: LEFT_OFFSETS[i] } : undefined}
-                    >
-                      <div className="flex items-start justify-between gap-1">
-                        <span className={`whitespace-normal break-words leading-tight ${col.numeric ? 'text-right w-full' : ''}`}>{col.label}</span>
-                        <button
-                          onClick={(e) => {
-                            if (openFilterCol === col.key) {
-                              closeFilter();
-                            } else {
-                              setFilterAnchorRect(e.currentTarget.getBoundingClientRect());
-                              setOpenFilterCol(col.key);
-                            }
-                          }}
-                          className={`shrink-0 p-1 rounded mt-0.5 ${isFiltered ? 'bg-blue-100' : 'hover:bg-gray-200'}`}
-                          title={`Filter ${col.label}`}
-                        >
-                          <IconFilter active={isFiltered} />
-                        </button>
-                      </div>
-                      {openFilterCol === col.key && (
-                        <FilterPopover
-                          values={uniqueValues[col.key]}
-                          activeSet={filters[col.key]}
-                          anchorRect={filterAnchorRect}
-                          onApply={(set) => applyFilter(col.key, set)}
-                          onClose={closeFilter}
-                        />
-                      )}
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
-
-            <tbody>
-              {filteredData.length > 0 ? filteredData.map((row, rowIndex) => {
-                const stripe = rowIndex % 2 === 0 ? 'bg-white' : 'bg-gray-50';
-                return (
-                  <tr key={row.id} className={`group ${stripe} hover:bg-yellow-50 transition-colors`}>
+                <thead>
+                  <tr>
                     {COLUMNS.map((col, i) => {
+                      const isFiltered = !!filters[col.key];
                       const frozen = isFrozen(i);
-                      const cellClass = `p-0 border-b border-r border-gray-300 ${frozen ? `sticky z-10 ${stripe} group-hover:bg-yellow-50` : ''} ${isLastFrozen(i) ? FROZEN_EDGE_SHADOW : ''}`;
-
                       return (
-                        <td
+                        <th
                           key={col.key}
-                          className={cellClass}
+                          className={`sticky top-0 ${frozen ? 'z-40' : 'z-30'} border-b border-r border-gray-300 px-2 py-3 text-left font-bold text-gray-700 uppercase text-xs align-top bg-gray-100 ${isLastFrozen(i) ? FROZEN_EDGE_SHADOW : ''}`}
                           style={frozen ? { left: LEFT_OFFSETS[i] } : undefined}
                         >
-                          <span className={`block px-3 py-2 text-gray-900 ${col.numeric ? 'text-right font-mono tabular-nums' : 'truncate'}`}>
-                            {renderCellValue(col, row)}
-                          </span>
-                        </td>
+                          <div className="flex items-start justify-between gap-1">
+                            <span className={`whitespace-normal break-words leading-tight ${col.numeric ? 'text-right w-full' : ''}`}>{col.label}</span>
+                            <button
+                              onClick={(e) => {
+                                if (openFilterCol === col.key) {
+                                  closeFilter();
+                                } else {
+                                  setFilterAnchorRect(e.currentTarget.getBoundingClientRect());
+                                  setOpenFilterCol(col.key);
+                                }
+                              }}
+                              className={`shrink-0 p-1 rounded mt-0.5 ${isFiltered ? 'bg-blue-100' : 'hover:bg-gray-200'}`}
+                              title={`Filter ${col.label}`}
+                            >
+                              <IconFilter active={isFiltered} />
+                            </button>
+                          </div>
+                          {openFilterCol === col.key && (
+                            <FilterPopover
+                              values={uniqueValues[col.key]}
+                              activeSet={filters[col.key]}
+                              anchorRect={filterAnchorRect}
+                              onApply={(set) => applyFilter(col.key, set)}
+                              onClose={closeFilter}
+                            />
+                          )}
+                        </th>
                       );
                     })}
                   </tr>
-                );
-              }) : (
-                <tr>
-                  <td colSpan={COLUMNS.length} className="px-6 py-12 text-center text-gray-500 italic bg-white">
-                    No records found matching your search or filter criteria.
-                  </td>
-                </tr>
-              )}
-            </tbody>
+                </thead>
 
-            <tfoot>
-              {hasActiveFilter && renderFooterRow('Footer Sub-Total (Filtered):', subTotals, FOOTER_ROW_H, 'bg-amber-50')}
-              {renderFooterRow('Grand Total:', grandTotals, 0, 'bg-green-50')}
-            </tfoot>
-          </table>
-        </div>
-      </div>
+                <tbody>
+                  {filteredData.length > 0 ? filteredData.map((row, rowIndex) => {
+                    const stripe = rowIndex % 2 === 0 ? 'bg-white' : 'bg-gray-50';
+                    return (
+                      <tr key={row.id} className={`group ${stripe} hover:bg-yellow-50 transition-colors`}>
+                        {COLUMNS.map((col, i) => {
+                          const frozen = isFrozen(i);
+                          const cellClass = `p-0 border-b border-r border-gray-300 ${frozen ? `sticky z-10 ${stripe} group-hover:bg-yellow-50` : ''} ${isLastFrozen(i) ? FROZEN_EDGE_SHADOW : ''}`;
 
-      <div className="mt-3 text-right text-xs text-gray-500 font-medium">
-        Showing {filteredData.length} of {draftData.length} records
-      </div>
+                          return (
+                            <td
+                              key={col.key}
+                              className={cellClass}
+                              style={frozen ? { left: LEFT_OFFSETS[i] } : undefined}
+                            >
+                              <span className={`block px-3 py-2 text-gray-900 ${col.numeric ? 'text-right font-mono tabular-nums' : 'truncate'}`}>
+                                {renderCellValue(col, row)}
+                              </span>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    );
+                  }) : (
+                    <tr>
+                      <td colSpan={COLUMNS.length} className="px-6 py-12 text-center text-gray-500 italic bg-white">
+                        No records found matching your search or filter criteria.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+
+                <tfoot>
+                  {hasActiveFilter && renderFooterRow('Footer Sub-Total (Filtered):', subTotals, FOOTER_ROW_H, 'bg-amber-50')}
+                  {renderFooterRow('Grand Total:', grandTotals, 0, 'bg-green-50')}
+                </tfoot>
+              </table>
+            </div>
+          </div>
+
+          <div className="mt-3 text-right text-xs text-gray-500 font-medium">
+            Showing {filteredData.length} of {draftData.length} records
+          </div>
+        </>
+      )}
+
+      {activeTab === 'dailyReceived' && (
+        <>
+          <div className="bg-white border border-gray-200 shadow-sm overflow-hidden">
+            <div className="overflow-x-auto overflow-y-auto max-h-[600px]">
+              <table
+                className="text-sm"
+                style={{ borderCollapse: 'separate', borderSpacing: 0, tableLayout: 'fixed', width: '100%', minWidth: DAILY_COLUMNS.reduce((sum, c) => sum + c.width, 0) }}
+              >
+                <colgroup>
+                  {DAILY_COLUMNS.map((col) => (
+                    <col key={col.key} style={{ width: col.width }} />
+                  ))}
+                </colgroup>
+
+                <thead>
+                  <tr>
+                    {DAILY_COLUMNS.map((col) => (
+                      <th
+                        key={col.key}
+                        className="sticky top-0 z-30 border-b border-r border-gray-300 px-2 py-3 text-left font-bold text-gray-700 uppercase text-xs align-top bg-gray-100"
+                      >
+                        <span className={`whitespace-normal break-words leading-tight ${col.numeric ? 'block text-right' : ''}`}>{col.label}</span>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {dailyReceivedRows.length > 0 ? dailyReceivedRows.map((row, rowIndex) => {
+                    const stripe = rowIndex % 2 === 0 ? 'bg-white' : 'bg-gray-50';
+                    return (
+                      <tr key={row.id} className={`${stripe} hover:bg-yellow-50 transition-colors`}>
+                        {DAILY_COLUMNS.map((col) => (
+                          <td key={col.key} className="p-0 border-b border-r border-gray-300">
+                            <span className={`block px-3 py-2 text-gray-900 ${col.numeric ? 'text-right font-mono tabular-nums' : 'truncate'}`}>
+                              {col.key === 'date'
+                                ? fmtDate(row.date)
+                                : col.numeric
+                                  ? formatTotal(row[col.key])
+                                  : (row[col.key] || '-')}
+                            </span>
+                          </td>
+                        ))}
+                      </tr>
+                    );
+                  }) : (
+                    <tr>
+                      <td colSpan={DAILY_COLUMNS.length} className="px-6 py-12 text-center text-gray-500 italic bg-white">
+                        No yarn received records found.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+
+                <tfoot>
+                  <tr>
+                    <td
+                      colSpan={DAILY_COLUMNS.length - 1}
+                      className="sticky z-30 px-3 text-right text-sm font-bold text-gray-800 border-t border-r border-b border-gray-400 uppercase tracking-wider bg-gray-100"
+                      style={{ bottom: 0, height: FOOTER_ROW_H }}
+                    >
+                      Grand Total:
+                    </td>
+                    <td
+                      className="sticky z-30 px-3 text-right text-sm font-bold text-gray-800 border-t border-r border-b border-gray-400 whitespace-nowrap font-mono tabular-nums bg-green-50"
+                      style={{ bottom: 0, height: FOOTER_ROW_H }}
+                    >
+                      {formatTotal(dailyReceivedTotal)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+
+          <div className="mt-3 text-right text-xs text-gray-500 font-medium">
+            Showing {dailyReceivedRows.length} daily records
+          </div>
+        </>
+      )}
     </div>
   );
 };

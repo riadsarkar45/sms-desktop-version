@@ -10,15 +10,12 @@ import React, {
 import {
   Wallet,
   Banknote,
-  Receipt,
   Landmark,
   TrendingDown,
   Plus,
-  Trash2,
   RefreshCw,
   X,
   Search,
-  Save,
   Loader2,
   AlertCircle,
   CheckCircle2,
@@ -31,39 +28,22 @@ import {
   Building2,
 } from 'lucide-react'
 import PettyCashModal from '../../components/modals/PettyCashModal'
+import useAxiosPrivate from '../../hooks/UseAxiosPrivate'
 
-// Export libraries are loaded only when the user clicks PDF / Excel.
-// Install once:  npm install exceljs jspdf jspdf-autotable
+// --------------------------------------------------
+// API
+// --------------------------------------------------
+
+// Must match where the backend router is mounted.
+// If your axios baseURL already ends with /api, keep '/petty-cash'.
+const API_PATH = 'api/petty-cash'
+
+const getErrorMessage = (error, fallback) =>
+  error?.response?.data?.message || error?.message || fallback
 
 // --------------------------------------------------
 // CONSTANTS
 // --------------------------------------------------
-
-// --------------------------------------------------
-// STATIC TEST DATA (taken from the PT CASH CHECK REPORT NOV-26 sheet)
-// [date, type, expense name, amount]
-//   type = 'OPENING' | 'CASH' | 'EXPENSE'
-// --------------------------------------------------
-const SEED_ROWS = [
-  ['2026-11-30', 'EXPENSE', 'CONVEYANCE BILL', 1080],
-  ['2026-11-30', 'EXPENSE', 'CONVEYANCE BILL', 5000],
-  ['2026-11-30', 'EXPENSE', 'CONVEYANCE BILL', 7540],
-  ['2026-11-30', 'EXPENSE', 'CONVEYANCE BILL', 35000],
-  ['2026-11-30', 'EXPENSE', 'CONVEYANCE BILL', 300],
-  ['2026-11-30', 'EXPENSE', 'TRANSPORT BILL', 6000],
-]
-
-const SEED_RECORDS = SEED_ROWS.map(([date, type, head, amount], index) => ({
-  id: index + 1,
-  date,
-  type,
-  head,
-  amount,
-  comments: '',
-}))
-
-// the month of the static data (opened first, and restored by "Clear Filter")
-const TEST_MONTH = '2026-11'
 
 // Expense heads already used in the petty cash sheet. They are the first
 // suggestions; heads saved before (from the API) are added to this list.
@@ -106,37 +86,33 @@ const CARD_COLORS = {
 }
 
 // One tab per factory. Each factory keeps its own entries and filters.
-//   name               = text on the tab
+//   key                = sent to the server (must match FACTORY_KEYS in the backend)
+//   name               = text on the tab and in the modal
 //   company / address  = printed on top of the Excel and PDF files
-//   seed               = starting data (the November test sheet belongs to Apparel Today)
 const FACTORIES = [
   {
     key: 'act',
     name: 'Advanced Composite Tex. Ltd.',
     company: 'ADVANCED COMPOSITE TEXTILE LIMITED',
     address: 'KASHOR, MASTER BARI, BHALUKA, MYMENSHING',
-    seed: [],
   },
   {
     key: 'atl',
     name: 'Apparel Today Ltd.',
     company: 'APPAREL TODAY LTD.',
     address: 'GOHAILBARI, MACHINEPAR, JIRANI, SAVAR, ASHULIYA',
-    seed: SEED_RECORDS,
   },
   {
     key: 'mango',
     name: 'Mango Tex.',
     company: 'MANGO TEX LIMITED',
     address: 'TONGA BARI, ASHULIA, SAVAR, DHAKA-1341',
-    seed: [],
   },
   {
     key: 'sm',
     name: 'SM Sourcing',
     company: 'SM SOURCING',
     address: 'BAIMILE, KONABARI, GAZIPUR',
-    seed: [],
   },
 ]
 
@@ -247,9 +223,6 @@ const getPresetRange = (preset, today) => {
       return null
   }
 }
-
-const normalizeHead = (value) =>
-  String(value ?? '').replace(/\s+/g, ' ').trim().toUpperCase()
 
 const periodLabel = (from, to) => {
   if (!from || !to) return ''
@@ -376,22 +349,22 @@ const createSheet = async (sheetName, factory, title, subtitle, columns) => {
 
   sheet.columns = columns.map((column) => ({ width: column.width }))
 
-    // company name, address, report title, period
-    ;[
-      { text: factory.company, font: { bold: true, size: 16 } },
-      { text: factory.address, font: { size: 10 } },
-      { text: title, font: { bold: true, size: 12 } },
-      { text: subtitle, font: { size: 10 } },
-    ]
-      .filter((line) => line.text)
-      .forEach((line) => {
-        const row = sheet.addRow([line.text])
+  // company name, address, report title, period
+  ;[
+    { text: factory.company, font: { bold: true, size: 16 } },
+    { text: factory.address, font: { size: 10 } },
+    { text: title, font: { bold: true, size: 12 } },
+    { text: subtitle, font: { size: 10 } },
+  ]
+    .filter((line) => line.text)
+    .forEach((line) => {
+      const row = sheet.addRow([line.text])
 
-        sheet.mergeCells(row.number, 1, row.number, columns.length)
+      sheet.mergeCells(row.number, 1, row.number, columns.length)
 
-        row.getCell(1).font = line.font
-        row.getCell(1).alignment = { horizontal: 'center' }
-      })
+      row.getCell(1).font = line.font
+      row.getCell(1).alignment = { horizontal: 'center' }
+    })
 
   const header = sheet.addRow(columns.map((column) => column.header))
 
@@ -568,17 +541,17 @@ const exportSummaryExcel = async ({
 
   sheet.addRow([])
 
-    ;[
-      ['Opening Balance', totals.opening],
-      ['Cash Received', totals.cash],
-      ['Total Expenses', totals.expense],
-      ['Closing Balance', totals.closing],
-    ].forEach(([label, value]) => {
-      const row = sheet.addRow([null, label, null, value])
+  ;[
+    ['Opening Balance', totals.opening],
+    ['Cash Received', totals.cash],
+    ['Total Expenses', totals.expense],
+    ['Closing Balance', totals.closing],
+  ].forEach(([label, value]) => {
+    const row = sheet.addRow([null, label, null, value])
 
-      row.getCell(2).font = { bold: true }
-      row.getCell(4).numFmt = XL_MONEY
-    })
+    row.getCell(2).font = { bold: true }
+    row.getCell(4).numFmt = XL_MONEY
+  })
 
   await downloadWorkbook(workbook, `${fileName}.xlsx`)
 }
@@ -954,34 +927,30 @@ const ErrorBar = ({ message }) =>
   ) : null
 
 // --------------------------------------------------
-// ADD PETTY CASH REPORT MODAL
-// --------------------------------------------------
-
-
-
-// --------------------------------------------------
 // ONE FACTORY (same design for every factory)
 // --------------------------------------------------
 
 const FactoryPettyCash = ({ factory, factoryTabs }) => {
   const today = todayISO()
 
-  const defaultFrom = `${TEST_MONTH}-01`
-  const defaultTo = monthEndOf(TEST_MONTH)
+  // default view = current month
+  const currentMonth = today.slice(0, 7)
+  const defaultFrom = `${currentMonth}-01`
+  const defaultTo = monthEndOf(currentMonth)
 
   const [activeTab, setActiveTab] = useState('daily')
-  const [refreshing, setRefreshing] = useState(false)
   const [notice, setNotice] = useState('')
   const [showModal, setShowModal] = useState(false)
   const [exporting, setExporting] = useState('')
   const [exportError, setExportError] = useState('')
 
-  // ----- static data store of this factory (no API) -----
-  const [records, setRecords] = useState(factory.seed)
-  const idRef = useRef(factory.seed.length)
+  // ----- data of this factory (from the API) -----
+  const [records, setRecords] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
 
   // ----- Daily report filters -----
-  // preset '' = default view (month of the test data), no button selected
+  // preset '' = default view (current month), no button selected
   const [reportPreset, setReportPreset] = useState('')
   const [reportDates, setReportDates] = useState({
     from: defaultFrom,
@@ -994,10 +963,36 @@ const FactoryPettyCash = ({ factory, factoryTabs }) => {
   // ----- Summary report filters -----
   const [summaryMode, setSummaryMode] = useState('monthly')
   const [summaryDate, setSummaryDate] = useState(defaultFrom)
-  const [summaryMonth, setSummaryMonth] = useState(TEST_MONTH)
+  const [summaryMonth, setSummaryMonth] = useState(currentMonth)
   const [customFrom, setCustomFrom] = useState(defaultFrom)
   const [customTo, setCustomTo] = useState(defaultTo)
   const [summarySearch, setSummarySearch] = useState('')
+  const axiosPrivate = useAxiosPrivate();
+  // --------------------------------------------------
+  // LOAD DATA
+  // --------------------------------------------------
+
+  const loadRecords = useCallback(async () => {
+    setLoading(true)
+    setLoadError('')
+
+    try {
+      const { data } = await axiosPrivate.get(API_PATH, {
+        params: { factory: factory.key },
+      })
+
+      setRecords(data?.data?.records || [])
+    } catch (error) {
+      console.error(error)
+      setLoadError(getErrorMessage(error, 'Failed to load petty cash records.'))
+    } finally {
+      setLoading(false)
+    }
+  }, [factory.key])
+
+  useEffect(() => {
+    loadRecords()
+  }, [loadRecords])
 
   // --------------------------------------------------
   // CLEAR FILTERS
@@ -1008,7 +1003,7 @@ const FactoryPettyCash = ({ factory, factoryTabs }) => {
   const summaryFiltered =
     summaryMode !== 'monthly' ||
     summaryDate !== defaultFrom ||
-    summaryMonth !== TEST_MONTH ||
+    summaryMonth !== currentMonth ||
     customFrom !== defaultFrom ||
     customTo !== defaultTo ||
     summarySearch !== ''
@@ -1030,14 +1025,14 @@ const FactoryPettyCash = ({ factory, factoryTabs }) => {
   const clearSummaryFilters = () => {
     setSummaryMode('monthly')
     setSummaryDate(defaultFrom)
-    setSummaryMonth(TEST_MONTH)
+    setSummaryMonth(currentMonth)
     setCustomFrom(defaultFrom)
     setCustomTo(defaultTo)
     setSummarySearch('')
   }
 
   // --------------------------------------------------
-  // STATIC DATA
+  // PERIODS
   // --------------------------------------------------
 
   // summary period (daily / monthly / custom)
@@ -1082,9 +1077,8 @@ const FactoryPettyCash = ({ factory, factoryTabs }) => {
     [records, summaryRange.from, summaryRange.to, summaryRangeInvalid],
   )
 
-  // the refresh button only shows a short loading state (data is static)
-  const reportLoading = refreshing
-  const summaryLoading = refreshing
+  const reportLoading = loading
+  const summaryLoading = loading
 
   const reportError = reportRangeInvalid
     ? 'Select both dates. "From" must be before or equal to "To".'
@@ -1173,9 +1167,7 @@ const FactoryPettyCash = ({ factory, factoryTabs }) => {
   // --------------------------------------------------
 
   const handleRefresh = () => {
-    setRefreshing(true)
-
-    setTimeout(() => setRefreshing(false), 400)
+    loadRecords()
   }
 
   const runExport = async (format, task) => {
@@ -1216,51 +1208,23 @@ const FactoryPettyCash = ({ factory, factoryTabs }) => {
     }
   }
 
-  const handleSaved = (savedDate, entry) => {
-    const makeId = () => {
-      idRef.current += 1
-      return idRef.current
+  // Called by the modal. Throws on error, so the modal can show the message.
+  const handleSaved = async (savedDate, payload) => {
+    try {
+      await axiosPrivate.post('/api/save-petty-cash', {
+        factory: factory.key,
+        date: savedDate,
+        ...payload,
+      })
+    } catch (error) {
+      throw new Error(getErrorMessage(error, 'Failed to save petty cash report.'))
     }
 
-    const added = []
-
-    if (entry.openingBalance !== null) {
-      added.push({
-        id: makeId(),
-        date: savedDate,
-        type: 'OPENING',
-        head: '',
-        amount: entry.openingBalance,
-        comments: '',
-      })
-    }
-
-    entry.cashReceived.forEach((item) => {
-      added.push({
-        id: makeId(),
-        date: savedDate,
-        type: 'CASH',
-        head: '',
-        amount: item.amount,
-        comments: item.comments,
-      })
-    })
-
-    entry.expenses.forEach((item) => {
-      added.push({
-        id: makeId(),
-        date: savedDate,
-        type: 'EXPENSE',
-        head: item.head,
-        amount: item.amount,
-        comments: item.comments,
-      })
-    })
-
-    setRecords((previous) => [...previous, ...added])
+    // reload from the server so the screen shows exactly what is saved
+    await loadRecords()
 
     setShowModal(false)
-    setNotice('Petty cash report saved (test data only, lost on page reload).')
+    setNotice('Petty cash report saved successfully.')
 
     // make sure the saved date is visible in the daily report
     if (savedDate < reportFrom || savedDate > reportTo) {
@@ -1380,12 +1344,12 @@ const FactoryPettyCash = ({ factory, factoryTabs }) => {
         <div className="flex items-center gap-2">
           <button
             onClick={handleRefresh}
-            disabled={refreshing}
+            disabled={loading}
             className="flex items-center gap-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg border border-slate-300 bg-white disabled:opacity-60"
           >
             <RefreshCw
               size={15}
-              className={refreshing ? 'animate-spin' : ''}
+              className={loading ? 'animate-spin' : ''}
             />
             Refresh
           </button>
@@ -1411,6 +1375,7 @@ const FactoryPettyCash = ({ factory, factoryTabs }) => {
         </div>
       )}
 
+      <ErrorBar message={loadError} />
       <ErrorBar message={exportError} />
 
       {/* TABS */}
@@ -1936,6 +1901,7 @@ const FactoryPettyCash = ({ factory, factoryTabs }) => {
 
       {showModal && (
         <PettyCashModal
+          factoryName={factory.name}
           heads={allHeads}
           defaultDate={today}
           onClose={() => setShowModal(false)}

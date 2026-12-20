@@ -1,7 +1,8 @@
-
 import {
     AlertCircle,
     Banknote,
+    Building2,
+    Loader2,
     Plus,
     Receipt,
     Save,
@@ -12,36 +13,36 @@ import {
 
 import { useEffect, useRef, useState } from "react"
 
-const PettyCashModal = ({ heads, defaultDate, onClose, onSaved }) => {
+const num = (value) => {
+    const n = Number(value)
+    return Number.isFinite(n) ? n : 0
+}
+
+const normalizeHead = (value) => {
+    return String(value ?? '').trim()
+}
+
+const fmtMoney = (value) =>
+    num(value).toLocaleString('en-US', {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2,
+    })
+
+const ErrorBar = ({ message }) =>
+    message ? (
+        <div className="mb-3 flex items-center gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+            <AlertCircle size={16} />
+            {message}
+        </div>
+    ) : null
+
+const PettyCashModal = ({ factoryName, heads, defaultDate, onClose, onSaved }) => {
     const idRef = useRef(1)
 
     const nextId = () => {
         idRef.current += 1
         return idRef.current
     }
-
-    const num = (value) => {
-        const n = Number(value)
-        return Number.isFinite(n) ? n : 0
-    }
-
-    const normalizeHead = (value) => {
-        return String(value ?? '').trim()
-    }
-
-    const fmtMoney = (value) =>
-        num(value).toLocaleString('en-US', {
-            minimumFractionDigits: 0,
-            maximumFractionDigits: 2,
-        })
-
-    const ErrorBar = ({ message }) =>
-        message ? (
-            <div className="mb-3 flex items-center gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-                <AlertCircle size={16} />
-                {message}
-            </div>
-        ) : null
 
     const [date, setDate] = useState(defaultDate)
     const [opening, setOpening] = useState('')
@@ -53,16 +54,17 @@ const PettyCashModal = ({ heads, defaultDate, onClose, onSaved }) => {
     ])
 
     const [error, setError] = useState('')
+    const [saving, setSaving] = useState(false)
 
     useEffect(() => {
         const handleKey = (event) => {
-            if (event.key === 'Escape') onClose()
+            if (event.key === 'Escape' && !saving) onClose()
         }
 
         document.addEventListener('keydown', handleKey)
 
         return () => document.removeEventListener('keydown', handleKey)
-    }, [onClose])
+    }, [onClose, saving])
 
     const cashTotal = cashRows.reduce(
         (sum, row) => sum + num(row.amount),
@@ -112,7 +114,9 @@ const PettyCashModal = ({ heads, defaultDate, onClose, onSaved }) => {
                 : previous.filter((row) => row.id !== id),
         )
 
-    const handleSave = () => {
+    const handleSave = async () => {
+        if (saving) return
+
         setError('')
 
         if (!date) {
@@ -120,10 +124,11 @@ const PettyCashModal = ({ heads, defaultDate, onClose, onSaved }) => {
             return
         }
 
+        // Only edited (filled) fields are added to the payload
         const payload = {}
 
-        // Opening balance
-        if (opening.trim() !== '') {
+        // Opening balance: only if the user entered something
+        if (String(opening).trim() !== '') {
             const openingBalance = Number(opening)
 
             if (!Number.isFinite(openingBalance) || openingBalance < 0) {
@@ -134,13 +139,14 @@ const PettyCashModal = ({ heads, defaultDate, onClose, onSaved }) => {
             payload.openingBalance = openingBalance
         }
 
-        // Cash received
+        // Cash received: only rows the user touched
         const cashReceived = []
 
         for (let i = 0; i < cashRows.length; i += 1) {
             const row = cashRows[i]
+            const comments = row.comments.trim()
 
-            if (row.amount === '' && !row.comments.trim()) {
+            if (row.amount === '' && !comments) {
                 continue
             }
 
@@ -151,31 +157,28 @@ const PettyCashModal = ({ heads, defaultDate, onClose, onSaved }) => {
                 return
             }
 
-            cashReceived.push({
-                amount,
-                comments: row.comments.trim(),
-            })
+            const item = { amount }
+            if (comments) item.comments = comments
+
+            cashReceived.push(item)
         }
 
         if (cashReceived.length > 0) {
             payload.cashReceived = cashReceived
         }
 
-        // Expenses
+        // Expenses: only rows the user touched
         const expenses = []
 
         for (let i = 0; i < expenseRows.length; i += 1) {
             const row = expenseRows[i]
+            const head = normalizeHead(row.head)
+            const comments = row.comments.trim()
 
-            if (
-                !row.head.trim() &&
-                row.amount === '' &&
-                !row.comments.trim()
-            ) {
+            if (!head && row.amount === '' && !comments) {
                 continue
             }
 
-            const head = normalizeHead(row.head)
             const amount = Number(row.amount)
 
             if (!head) {
@@ -188,11 +191,10 @@ const PettyCashModal = ({ heads, defaultDate, onClose, onSaved }) => {
                 return
             }
 
-            expenses.push({
-                head,
-                amount,
-                comments: row.comments.trim(),
-            })
+            const item = { head, amount }
+            if (comments) item.comments = comments
+
+            expenses.push(item)
         }
 
         if (expenses.length > 0) {
@@ -206,13 +208,15 @@ const PettyCashModal = ({ heads, defaultDate, onClose, onSaved }) => {
             return
         }
 
-        // Debug payload
-        console.log('Petty Cash Payload:', {
-            date,
-            ...payload,
-        })
+        setSaving(true)
 
-        onSaved(date, payload)
+        try {
+            // the parent sends it to the server and closes this modal on success
+            await onSaved(date, payload)
+        } catch (err) {
+            setError(err?.message || 'Failed to save petty cash report.')
+            setSaving(false)
+        }
     }
 
     const inputClass =
@@ -225,17 +229,26 @@ const PettyCashModal = ({ heads, defaultDate, onClose, onSaved }) => {
                 {/* MODAL HEADER */}
 
                 <div className="flex items-center justify-between px-5 py-3 border-b border-slate-200 bg-slate-50 rounded-t-xl">
-                    <div className="flex items-center gap-2 text-slate-900">
-                        <Wallet size={20} className="text-amber-600" />
+                    <div className="flex items-center gap-2 text-slate-900 min-w-0">
+                        <Wallet size={20} className="text-amber-600 shrink-0" />
 
-                        <h3 className="text-base font-bold">
-                            Add Petty Cash Report
-                        </h3>
+                        <div className="min-w-0">
+                            <h3 className="text-base font-bold leading-tight">
+                                Add Petty Cash Report
+                            </h3>
+
+                            {factoryName && (
+                                <p className="text-xs font-semibold text-amber-700 leading-tight truncate">
+                                    {factoryName}
+                                </p>
+                            )}
+                        </div>
                     </div>
 
                     <button
                         onClick={onClose}
-                        className="p-1.5 rounded-full text-slate-500 hover:bg-slate-200"
+                        disabled={saving}
+                        className="p-1.5 rounded-full text-slate-500 hover:bg-slate-200 disabled:opacity-50"
                         aria-label="Close"
                     >
                         <X size={18} />
@@ -253,7 +266,18 @@ const PettyCashModal = ({ heads, defaultDate, onClose, onSaved }) => {
                         ))}
                     </datalist>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">
+                                Factory
+                            </label>
+
+                            <div className="flex items-center gap-2 text-sm border border-slate-200 rounded-lg px-3 py-2 bg-slate-100 text-slate-700 font-semibold">
+                                <Building2 size={15} className="text-amber-600 shrink-0" />
+                                <span className="truncate">{factoryName || '-'}</span>
+                            </div>
+                        </div>
+
                         <div>
                             <label className="block text-xs font-semibold text-slate-600 mb-1">
                                 Date
@@ -278,7 +302,7 @@ const PettyCashModal = ({ heads, defaultDate, onClose, onSaved }) => {
                                 step="any"
                                 value={opening}
                                 onChange={(event) => setOpening(event.target.value)}
-                                placeholder="Empty = previous day's closing balance"
+                                placeholder="Empty = previous day's closing"
                                 className={inputClass}
                             />
                         </div>
@@ -442,17 +466,23 @@ const PettyCashModal = ({ heads, defaultDate, onClose, onSaved }) => {
                     <div className="flex items-center justify-end gap-2">
                         <button
                             onClick={onClose}
-                            className="text-sm font-medium text-slate-700 hover:bg-slate-200 px-4 py-2 rounded-lg border border-slate-300 bg-white"
+                            disabled={saving}
+                            className="text-sm font-medium text-slate-700 hover:bg-slate-200 px-4 py-2 rounded-lg border border-slate-300 bg-white disabled:opacity-50"
                         >
                             Cancel
                         </button>
 
                         <button
                             onClick={handleSave}
-                            className="flex items-center gap-1.5 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 px-4 py-2 rounded-lg shadow-sm"
+                            disabled={saving}
+                            className="flex items-center gap-1.5 text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 px-4 py-2 rounded-lg shadow-sm disabled:opacity-60 disabled:cursor-not-allowed"
                         >
-                            <Save size={15} />
-                            Save
+                            {saving ? (
+                                <Loader2 size={15} className="animate-spin" />
+                            ) : (
+                                <Save size={15} />
+                            )}
+                            {saving ? 'Saving...' : 'Save'}
                         </button>
                     </div>
                 </div>

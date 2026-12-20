@@ -14,6 +14,7 @@ import {
   AlertCircle,
   Building2,
   CalendarDays,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   FileDown,
@@ -23,10 +24,13 @@ import {
   Layers,
   Loader2,
   RotateCcw,
+  Send,
   Tag,
   TrendingUp,
+  Undo2,
   X,
 } from 'lucide-react'
+import useAxiosPrivate from '../../hooks/UseAxiosPrivate'
 
 // Export libraries are loaded only when the user clicks PDF / Excel.
 // Install once:  npm install exceljs jspdf jspdf-autotable react-icons
@@ -43,13 +47,27 @@ import {
 //
 // Comparison and Month Wise are calculated from the same store, so the
 // moment a cell is changed in a factory sheet, every report changes too.
-// The store is kept in localStorage (this browser). To use an API, replace
-// loadStore() and the save effect in the main component.
+// The saved records are loaded from the server when the screen opens
+// (loadRecords). Edits not submitted yet are kept in localStorage.
+//
+// SUBMIT: edits are NOT sent automatically. The "Submit" button in the
+// header sends only the EDITED cells (see buildPayload) to the server with
+// sendToServer(). Set API_URL below to your real endpoint.
+// Until the server confirms, the changes stay "pending" (also after a
+// page reload) and can be discarded with the "Discard" button.
 // --------------------------------------------------
 
 // --------------------------------------------------
 // CONSTANTS
 // --------------------------------------------------
+
+// >>> put your real endpoint here <<<
+// Final URL = baseURL of your axiosPrivate instance + this path.
+// (if the baseURL already ends with /api, use '/save-needle-records')
+const API_URL = '/api/save-needle-records'
+
+// GET: loads everything that was saved (same baseURL rule as above)
+const GET_API_URL = '/api/get-saved-records'
 
 // Same four factories (and tab design) as the Salary / Petty Cash screens.
 //   short = column title in the comparison
@@ -96,6 +114,7 @@ const DEFAULT_MONTH = '2026-12' // month opened first in the comparison
 const YEAR_OPTIONS = Array.from({ length: 9 }, (_, i) => 2022 + i)
 
 const STORAGE_KEY = 'factory-needle-used-v1'
+const SYNCED_KEY = 'factory-needle-used-synced-v1'
 
 // Needle types, in the same order / groups as the Needle Status sheet.
 //   code = column title, size = needle size (used by the size wise report)
@@ -287,7 +306,69 @@ const loadStore = () => {
     console.error(error)
   }
 
-  return buildSeedStore()
+  return { cells: {} } // real data comes from the server
+}
+
+// The cells as they were when last submitted to the server.
+// Kept in localStorage too, so pending edits survive a page reload.
+const loadSynced = (fallbackCells) => {
+  try {
+    const raw = window.localStorage.getItem(SYNCED_KEY)
+
+    if (raw) {
+      const saved = JSON.parse(raw)
+
+      if (saved && saved.cells) return saved.cells
+    }
+  } catch (error) {
+    console.error(error)
+  }
+
+  return fallbackCells
+}
+
+// --------------------------------------------------
+// PAYLOAD (only the EDITED cells go to the server)
+//   synced  = cells as they were when last sent / loaded
+//   current = cells now
+//   quantity: null  ->  the cell was cleared
+//
+//   result: { changes: [ { factory, month, needle, quantity } ] }
+//   or null when nothing was really changed
+// --------------------------------------------------
+
+const buildPayload = (synced, current) => {
+  const keys = new Set([...Object.keys(synced), ...Object.keys(current)])
+  const changes = []
+
+  keys.forEach((key) => {
+    const before = num(synced[key])
+    const after = num(current[key])
+
+    if (before === after) return
+
+    const [factory, month, needle] = key.split('|')
+
+    changes.push({
+      factory, // 'act' | 'atl' | 'mango' | 'sm'
+      month, // 'YYYY-MM'
+      needle, // e.g. 'DB-11'
+      quantity: after === 0 ? null : after,
+    })
+  })
+
+  return changes.length ? { changes } : null
+}
+
+// The ONE place that talks to the server. Throws an error when it fails.
+// axiosPrivate comes from the component (hooks cannot be called here).
+// axios throws on 4xx / 5xx by itself and stringifies the body by itself.
+const sendToServer = async (axiosPrivate, payload) => {
+  console.log('PAYLOAD TO SERVER:', JSON.stringify(payload, null, 2))
+
+  const { data } = await axiosPrivate.post(API_URL, payload)
+
+  return data
 }
 
 // --------------------------------------------------
@@ -754,6 +835,55 @@ const ErrorBar = ({ message }) =>
     </div>
   ) : null
 
+// Result of the last Submit click (success / error).
+const SubmitStatusBar = ({ status, message }) => {
+  if (!message || (status !== 'success' && status !== 'error')) return null
+
+  const ok = status === 'success'
+
+  return (
+    <div
+      className={`mb-2 flex items-center gap-2 text-sm rounded-lg px-3 py-2 border ${
+        ok
+          ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+          : 'text-red-700 bg-red-50 border-red-200'
+      }`}
+    >
+      {ok ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+      {message}
+    </div>
+  )
+}
+
+// Shown while the saved records are loading, or when loading failed.
+const LoadStatusBar = ({ status, message, onRetry }) => {
+  if (status === 'loading') {
+    return (
+      <div className="mb-2 flex items-center gap-2 text-sm rounded-lg px-3 py-2 border text-slate-700 bg-slate-50 border-slate-200">
+        <Loader2 size={16} className="animate-spin" />
+        Loading saved records...
+      </div>
+    )
+  }
+
+  if (status === 'error') {
+    return (
+      <div className="mb-2 flex items-center gap-2 text-sm rounded-lg px-3 py-2 border text-red-700 bg-red-50 border-red-200">
+        <AlertCircle size={16} />
+        <span className="flex-1">{message}</span>
+        <button
+          onClick={onRetry}
+          className="font-semibold underline hover:no-underline"
+        >
+          Retry
+        </button>
+      </div>
+    )
+  }
+
+  return null
+}
+
 const YearPicker = ({ value, onChange }) => (
   <div className="flex items-center rounded-lg border border-slate-300 overflow-hidden shrink-0 bg-slate-50">
     <button
@@ -798,7 +928,8 @@ const thClass =
 // One editable number cell of the factory sheet.
 //   shows the formatted number; while typing it shows the raw text.
 //   Enter / Arrow keys move up and down.
-const NumCell = memo(({ id, value, row, col, onCommit }) => {
+//   edited = true when the value is different from the last submitted one
+const NumCell = memo(({ id, value, row, col, onCommit, edited }) => {
   const [draft, setDraft] = useState(null)
 
   const shown = draft !== null ? draft : fmtBlank(value)
@@ -840,7 +971,9 @@ const NumCell = memo(({ id, value, row, col, onCommit }) => {
           move(-1)
         }
       }}
-      className="w-full h-full bg-transparent text-right font-mono text-[12px] text-slate-800 px-2 py-1.5 outline-none focus:bg-amber-50 focus:ring-1 focus:ring-inset focus:ring-amber-400"
+      className={`w-full h-full text-right font-mono text-[12px] text-slate-800 px-2 py-1.5 outline-none focus:bg-amber-50 focus:ring-1 focus:ring-inset focus:ring-amber-400 ${
+        edited ? 'bg-yellow-100' : 'bg-transparent'
+      }`}
     />
   )
 })
@@ -858,6 +991,7 @@ const EntryView = ({
   factory,
   factoryTabs,
   store,
+  synced,
   year,
   setYear,
   onCells,
@@ -1141,20 +1275,25 @@ const EntryView = ({
                   {monthLabel(ym)}
                 </td>
 
-                {NEEDLES.map((needle, colIndex) => (
-                  <td
-                    key={needle.code}
-                    className="p-0 border-b border-r border-slate-200"
-                  >
-                    <NumCell
-                      id={cellKey(factoryKey, ym, needle.code)}
-                      value={cells[cellKey(factoryKey, ym, needle.code)]}
-                      row={rowIndex}
-                      col={colIndex}
-                      onCommit={onCells}
-                    />
-                  </td>
-                ))}
+                {NEEDLES.map((needle, colIndex) => {
+                  const id = cellKey(factoryKey, ym, needle.code)
+
+                  return (
+                    <td
+                      key={needle.code}
+                      className="p-0 border-b border-r border-slate-200"
+                    >
+                      <NumCell
+                        id={id}
+                        value={cells[id]}
+                        row={rowIndex}
+                        col={colIndex}
+                        onCommit={onCells}
+                        edited={num(cells[id]) !== num(synced[id])}
+                      />
+                    </td>
+                  )
+                })}
 
                 <td className="border-b border-slate-300 bg-slate-50 px-2 text-right font-mono font-bold text-slate-800">
                   {fmtBlank(monthCalcs[rowIndex].total)}
@@ -1188,8 +1327,9 @@ const EntryView = ({
 
       <p className="mt-1 text-[11px] text-slate-400 text-right">
         Tip: Enter / Arrow keys move between cells. You can also paste a block
-        copied from Excel. Changes are saved automatically and the Comparison
-        and Month Wise reports update at once.
+        copied from Excel. Edited cells are highlighted in yellow. Press Submit
+        (top right) to save them to the server. The Comparison and Month Wise
+        reports update at once.
       </p>
     </>
   )
@@ -1927,12 +2067,83 @@ const MAIN_TABS = [
 ]
 
 const NeddleUsed = () => {
+  const axiosPrivate = useAxiosPrivate()
+
   const [store, setStore] = useState(loadStore)
   const [mainTab, setMainTab] = useState('entry')
   const [activeFactory, setActiveFactory] = useState(DEFAULT_FACTORY)
   const [year, setYear] = useState(DEFAULT_YEAR)
 
-  // save every change (replace with an API call if needed)
+  // cells as they were when last submitted to the server (or loaded)
+  const [synced, setSynced] = useState(() => loadSynced(store.cells))
+
+  // result of the last Submit click: idle | saving | success | error
+  const [submit, setSubmit] = useState({ status: 'idle', message: '' })
+
+  // result of loading the saved records: loading | ready | error
+  const [load, setLoad] = useState({ status: 'loading', message: '' })
+  const loading = load.status === 'loading'
+
+  // always-latest copies, so the loader never works with old values
+  const axiosRef = useRef(axiosPrivate)
+  const storeRef = useRef(store)
+  const syncedRef = useRef(synced)
+
+  axiosRef.current = axiosPrivate
+  storeRef.current = store
+  syncedRef.current = synced
+
+  // LOAD: get the saved records from the server
+  const loadRecords = useCallback(async () => {
+    setLoad({ status: 'loading', message: '' })
+
+    try {
+      const { data } = await axiosRef.current.get(GET_API_URL)
+      const serverCells = (data && data.cells) || {}
+
+      // keep the edits that were not submitted yet (they stay pending)
+      const pending = buildPayload(syncedRef.current, storeRef.current.cells)
+      const merged = { ...serverCells }
+
+      if (pending) {
+        pending.changes.forEach(({ factory, month, needle, quantity }) => {
+          const key = cellKey(factory, month, needle)
+
+          if (quantity === null) delete merged[key]
+          else merged[key] = quantity
+        })
+      }
+
+      setSynced(serverCells) // what the server has
+      setStore({ cells: merged }) // what is shown (server + pending edits)
+      setLoad({ status: 'ready', message: '' })
+    } catch (error) {
+      console.error(error)
+
+      setLoad({
+        status: 'error',
+        message:
+          (error?.response?.data?.message || 'Could not load saved records.') +
+          ' Showing the data stored in this browser.',
+      })
+    }
+  }, [])
+
+  // load once when the screen opens
+  useEffect(() => {
+    loadRecords()
+  }, [loadRecords])
+
+  // only the EDITED cells (null when nothing is pending)
+  const payload = useMemo(
+    () => buildPayload(synced, store.cells),
+    [synced, store.cells],
+  )
+
+  const pendingCount = payload ? payload.changes.length : 0
+  const saving = submit.status === 'saving'
+
+  // keep both stores in localStorage (so pending edits survive a reload)
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(store))
@@ -1940,6 +2151,35 @@ const NeddleUsed = () => {
       console.error(error)
     }
   }, [store])
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SYNCED_KEY, JSON.stringify({ cells: synced }))
+    } catch (error) {
+      console.error(error)
+    }
+  }, [synced])
+
+  // warn before closing the tab while there are unsaved edits
+  useEffect(() => {
+    if (!pendingCount) return undefined
+
+    const warn = (event) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+
+    window.addEventListener('beforeunload', warn)
+
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [pendingCount])
+
+  // a new edit hides the old "saved" message
+  useEffect(() => {
+    if (pendingCount && submit.status === 'success') {
+      setSubmit({ status: 'idle', message: '' })
+    }
+  }, [pendingCount, submit.status])
 
   // updates = [[cellKey, text], ...]  (empty text clears the cell)
   const handleCells = useCallback((updates) => {
@@ -1955,11 +2195,58 @@ const NeddleUsed = () => {
 
       return { ...previous, cells }
     })
+
+    setSubmit((previous) =>
+      previous.status === 'error' ? { status: 'idle', message: '' } : previous,
+    )
   }, [])
+
+  // SUBMIT: send only the edited cells to the server
+  const handleSubmit = async () => {
+    if (!payload || saving) return
+
+    const snapshot = store.cells // exactly what this payload was built from
+    const count = payload.changes.length
+
+    setSubmit({ status: 'saving', message: '' })
+
+    try {
+      await sendToServer(axiosPrivate, payload)
+
+      setSynced(snapshot) // mark as synced only on success
+      setSubmit({
+        status: 'success',
+        message: `${count} change(s) saved to the server.`,
+      })
+    } catch (error) {
+      console.error(error)
+
+      // stays pending, so Submit can be pressed again
+      setSubmit({
+        status: 'error',
+        message:
+          (error?.response?.data?.message ||
+            'Could not save to the server.') +
+          ' Your changes are kept - please try Submit again.',
+      })
+    }
+  }
+
+  // DISCARD: go back to the last submitted data
+  const handleDiscard = () => {
+    const ok = window.confirm(
+      `Discard ${pendingCount} unsaved change(s)?\nThe data goes back to the last submitted version.`,
+    )
+
+    if (ok) {
+      setStore({ cells: { ...synced } })
+      setSubmit({ status: 'idle', message: '' })
+    }
+  }
 
   const handleReset = () => {
     const ok = window.confirm(
-      'Reset all 4 factories to the sample data?\nEverything you typed will be lost.',
+      'Reset all 4 factories to the sample data?\nEverything you typed will be lost.\n(You still need to press Submit to send it to the server.)',
     )
 
     if (ok) setStore(buildSeedStore())
@@ -1998,17 +2285,58 @@ const NeddleUsed = () => {
         <h1 className="text-lg md:text-xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
           <GiSewingNeedle className="text-amber-600" size={24} />
           FACTORY NEEDLE USED
+          {pendingCount > 0 && (
+            <span className="ml-1 text-[11px] font-semibold text-amber-700 bg-amber-100 border border-amber-300 rounded-full px-2 py-0.5">
+              {pendingCount} unsaved
+            </span>
+          )}
         </h1>
 
-        <button
-          onClick={handleReset}
-          className="flex items-center gap-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg border border-slate-300 bg-white"
-          title="Replace everything with the sample data"
-        >
-          <RotateCcw size={15} />
-          Reset Sample Data
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={handleReset}
+            disabled={saving || loading}
+            className="flex items-center gap-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg border border-slate-300 bg-white disabled:opacity-50 disabled:cursor-not-allowed"
+            title="Replace everything with the sample data"
+          >
+            <RotateCcw size={15} />
+            Reset Sample Data
+          </button>
+
+          <button
+            onClick={handleDiscard}
+            disabled={!pendingCount || saving || loading}
+            className="flex items-center gap-1.5 text-sm font-semibold text-red-600 hover:bg-red-50 px-4 py-2 rounded-lg border border-red-200 bg-white disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white"
+            title="Throw away the changes that are not submitted yet"
+          >
+            <Undo2 size={15} />
+            Discard
+          </button>
+
+          <button
+            onClick={handleSubmit}
+            disabled={!pendingCount || saving || loading}
+            className="flex items-center gap-1.5 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 px-5 py-2 rounded-lg shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+            title="Send the edited cells to the server"
+          >
+            {saving ? (
+              <Loader2 size={15} className="animate-spin" />
+            ) : (
+              <Send size={15} />
+            )}
+            {saving ? 'Submitting...' : 'Submit'}
+            {!saving && pendingCount > 0 ? ` (${pendingCount})` : ''}
+          </button>
+        </div>
       </div>
+
+      <LoadStatusBar
+        status={load.status}
+        message={load.message}
+        onRetry={loadRecords}
+      />
+
+      <SubmitStatusBar status={submit.status} message={submit.message} />
 
       {/* TABS */}
 
@@ -2040,6 +2368,7 @@ const NeddleUsed = () => {
           factory={factory}
           factoryTabs={factoryTabs}
           store={store}
+          synced={synced}
           year={year}
           setYear={setYear}
           onCells={handleCells}

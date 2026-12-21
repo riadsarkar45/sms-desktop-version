@@ -39,7 +39,9 @@ const MIN_TABLE_HEIGHT = 240;
 const POPOVER_WIDTH = 264;
 
 /* ===== LAZY LOADING CONFIG ===== */
-// Records (work-order lines) per request
+// The first request is small, so something is on screen quickly
+const FIRST_PAGE_LIMIT = 10;
+// Records (work-order lines) per request after the first one
 const PAGE_LIMIT = 50;
 // HARD LIMIT of challan rows kept in the browser. When reached, loading stops (keeps RAM bounded).
 const MAX_LOADED_ROWS = 5000;
@@ -91,21 +93,38 @@ const formatDate = (value) => {
 const formatNumber = (value) =>
   Number(value || 0).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
-// Accepts either the axios response, or the response body, and returns { items, nextCursor, hasMore }.
+// Accepts either the axios response, or the response body, and returns
+// { items, nextCursor, hasMore, total }. `total` is optional (used by the progress bar).
 // A plain array (old, non-paged endpoint) is treated as ONE page with nothing more to load.
 const unwrapPage = (res) => {
-  if (Array.isArray(res)) return { items: res, nextCursor: null, hasMore: false };
-  if (Array.isArray(res?.data)) {
-    return { items: res.data, nextCursor: res.nextCursor ?? null, hasMore: !!res.hasMore };
+  if (Array.isArray(res)) {
+    return { items: res, nextCursor: null, hasMore: false, total: null };
   }
-  if (Array.isArray(res?.data?.data)) {
+
+  const body = Array.isArray(res?.data) ? res : res?.data;
+
+  if (Array.isArray(body?.data)) {
     return {
-      items: res.data.data,
-      nextCursor: res.data.nextCursor ?? null,
-      hasMore: !!res.data.hasMore,
+      items: body.data,
+      nextCursor: body.nextCursor ?? null,
+      hasMore: !!body.hasMore,
+      total: body.total ?? null,
     };
   }
-  return { items: [], nextCursor: null, hasMore: false };
+
+  if (Array.isArray(body)) {
+    return { items: body, nextCursor: null, hasMore: false, total: null };
+  }
+
+  return { items: [], nextCursor: null, hasMore: false, total: null };
+};
+
+// Real percentage when the API sends `total`, otherwise an estimate
+// that grows with every page and never reaches 100 before the end.
+const getPercent = ({ loaded, total, pages, done }) => {
+  if (done) return 100;
+  if (total > 0) return Math.min(99, Math.round((loaded / total) * 100));
+  return Math.round(5 + 90 * (1 - 0.85 ** pages));
 };
 
 // "inTransit" | "In-Transit" | "in transit" | "IN_TRANSIT" -> true
@@ -298,6 +317,47 @@ const buildOptions = (rows, cols, filters, col, filterCtx, liveCtx) => {
         : String(a[1]).localeCompare(String(b[1])),
     )
     .map(([label]) => label);
+};
+
+/* ------------------------- top progress bar ------------------------- */
+
+const TopProgressBar = ({ active, percent, label }) => {
+  const [visible, setVisible] = useState(active);
+
+  // stays for a moment at 100% before hiding
+  useEffect(() => {
+    if (active) {
+      setVisible(true);
+      return undefined;
+    }
+    const timer = setTimeout(() => setVisible(false), 600);
+    return () => clearTimeout(timer);
+  }, [active]);
+
+  if (!visible) return null;
+
+  const value = active ? percent : 100;
+
+  return (
+    <div className="sticky top-0 z-30 rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm">
+      <div className="mb-1 flex justify-between text-[11px] font-semibold text-slate-600">
+        <span>{active ? label : "Loaded"}</span>
+        <span className="tabular-nums">{value}%</span>
+      </div>
+      <div
+        role="progressbar"
+        aria-valuenow={value}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        className="h-2 overflow-hidden rounded-full bg-slate-200"
+      >
+        <div
+          className="h-full rounded-full bg-blue-600 transition-all duration-500"
+          style={{ width: `${value}%` }}
+        />
+      </div>
+    </div>
+  );
 };
 
 /* ------------------------- responsive table height ------------------------- */
@@ -604,17 +664,19 @@ const FilterHeaderCell = ({ col, active, onFilter }) => (
 );
 
 /* ================================================================== */
-/* ===== ADDED ===== SUMMARY TAB (Knitting + Dyeing + AOP + Yarn Dyed) */
+/* ===== SUMMARY TAB (Knitting + Dyeing + AOP + Yarn Dyed) ===== */
 /* ================================================================== */
 
-// Loads ALL in-transit rows of ONE order type (page by page, same API as the other tabs)
-const loadAllRowsOfType = async (axiosInstance, type, signal) => {
+// Loads ALL in-transit rows of ONE order type, page by page.
+// onPage() is called after EVERY page, so the screen updates as data arrives.
+const loadAllRowsOfType = async (axiosInstance, type, signal, onPage) => {
   const map = new Map();
   let cursor = null;
-  let capped = false;
+  let loaded = 0;
+  let pages = 0;
 
   for (;;) {
-    const params = { limit: PAGE_LIMIT };
+    const params = { limit: pages === 0 ? FIRST_PAGE_LIMIT : PAGE_LIMIT };
     if (cursor !== null && cursor !== undefined) params.cursor = cursor;
 
     const res = await axiosInstance.get(`/api/movement/${type}/inTransit`, {
@@ -624,29 +686,40 @@ const loadAllRowsOfType = async (axiosInstance, type, signal) => {
 
     const page = unwrapPage(res);
     flattenDeliveries(page.items, type).forEach((r) => map.set(r.rowKey, r));
+    loaded += page.items.length;
+    pages += 1;
 
     const more =
       !!page.hasMore && page.nextCursor !== null && page.nextCursor !== undefined;
-    if (!more) break;
-    if (map.size >= MAX_LOADED_ROWS) {
-      capped = true;
-      break;
-    }
+    const capped = more && map.size >= MAX_LOADED_ROWS;
+    const done = !more || capped;
+
+    onPage({
+      rows: Array.from(map.values()),
+      percent: getPercent({ loaded, total: page.total, pages, done }),
+      done,
+      capped,
+    });
+
+    if (done) return;
     cursor = page.nextCursor;
   }
-
-  return { rows: Array.from(map.values()), capped };
 };
 
 // tabs   = the same button bar (Summary / Knitting / Dyeing / AOP / Yarn Dyed)
 // onOpen = (modeKey) => opens that tab (click-through, like DailyTransaction)
 const SummaryView = ({ axiosRef, tabs, onOpen }) => {
-  const [loading, setLoading] = useState(true);
-  const [errors, setErrors] = useState([]);
-  const [capped, setCapped] = useState(false);
-  // { [modeKey]: rows[] }
+  // { [modeKey]: { rows, percent, done, capped } }
   const [dataByType, setDataByType] = useState({});
+  const [errors, setErrors] = useState([]);
   const [reloadKey, setReloadKey] = useState(0);
+
+  const loading = MODES.some((m) => !dataByType[m.key]?.done);
+  const capped = MODES.some((m) => dataByType[m.key]?.capped);
+  const percent = Math.round(
+    MODES.reduce((s, m) => s + (dataByType[m.key]?.percent || 0), 0) /
+      MODES.length,
+  );
 
   const wrapRef = useRef(null);
   const tableHeight = useFitHeight(wrapRef, [loading, errors.length]);
@@ -655,47 +728,41 @@ const SummaryView = ({ axiosRef, tabs, onOpen }) => {
     const controller = new AbortController();
     let cancelled = false;
 
-    const run = async () => {
-      setLoading(true);
-      setErrors([]);
-      setCapped(false);
+    setDataByType({});
+    setErrors([]);
 
-      const results = await Promise.allSettled(
-        MODES.map((m) =>
-          loadAllRowsOfType(axiosRef.current, m.orderType, controller.signal),
-        ),
-      );
-      if (cancelled) return;
+    // the four types load together and each row updates on its own
+    MODES.forEach(async (m) => {
+      try {
+        await loadAllRowsOfType(
+          axiosRef.current,
+          m.orderType,
+          controller.signal,
+          (info) => {
+            if (cancelled) return;
+            setDataByType((prev) => ({ ...prev, [m.key]: info }));
+          },
+        );
+      } catch (err) {
+        if (cancelled) return;
 
-      const next = {};
-      const errs = [];
-      let anyCapped = false;
-      results.forEach((r, i) => {
-        const m = MODES[i];
-        if (r.status === "fulfilled") {
-          next[m.key] = r.value.rows;
-          if (r.value.capped) anyCapped = true;
-        } else {
-          next[m.key] = [];
-          errs.push(
-            `${m.label}: ${
-              r.reason?.response?.status === 403
-                ? "Permission denied"
-                : r.reason?.response?.data?.message ||
-                  r.reason?.message ||
-                  "Failed to load"
-            }`,
-          );
-        }
-      });
+        const message =
+          err?.response?.status === 403
+            ? "Permission denied"
+            : err?.response?.data?.message || err?.message || "Failed to load";
 
-      setDataByType(next);
-      setErrors(errs);
-      setCapped(anyCapped);
-      setLoading(false);
-    };
-
-    run();
+        setErrors((prev) => [...prev, `${m.label}: ${message}`]);
+        setDataByType((prev) => ({
+          ...prev,
+          [m.key]: {
+            rows: prev[m.key]?.rows || [],
+            percent: 100,
+            done: true,
+            failed: true,
+          },
+        }));
+      }
+    });
 
     return () => {
       cancelled = true;
@@ -707,12 +774,12 @@ const SummaryView = ({ axiosRef, tabs, onOpen }) => {
   const summaryRows = useMemo(
     () =>
       MODES.map((m) => {
-        const list = dataByType[m.key] || [];
+        const info = dataByType[m.key];
         const factories = new Set();
         const challans = new Set();
         let qty = 0;
 
-        list.forEach((row) => {
+        (info?.rows || []).forEach((row) => {
           factories.add(getFactoryName(row) || "Unknown");
           challans.add(String(row.challanNo));
           qty += row.challanQty;
@@ -721,6 +788,8 @@ const SummaryView = ({ axiosRef, tabs, onOpen }) => {
         return {
           key: m.key,
           label: m.label,
+          started: Boolean(info),
+          done: Boolean(info?.done),
           factories,
           factoryCount: factories.size,
           challanCount: challans.size,
@@ -743,8 +812,27 @@ const SummaryView = ({ axiosRef, tabs, onOpen }) => {
   const linkBtn =
     "font-semibold text-blue-700 underline hover:text-blue-900 cursor-pointer";
 
+  const linkCell = (item, content, align) => (
+    <td className={align}>
+      <button
+        type="button"
+        onClick={() => onOpen(item.key)}
+        title={`Open ${item.label} in-transit`}
+        className={linkBtn}
+      >
+        {content}
+      </button>
+    </td>
+  );
+
   return (
     <div className="space-y-4">
+      <TopProgressBar
+        active={loading}
+        percent={percent}
+        label="Loading in-transit summary..."
+      />
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         {tabs}
 
@@ -786,86 +874,59 @@ const SummaryView = ({ axiosRef, tabs, onOpen }) => {
               </thead>
 
               <tbody>
-                {loading ? (
-                  <tr>
-                    <td colSpan={4} className="px-4 py-8 text-center text-slate-400">
-                      Loading...
-                    </td>
+                {summaryRows.map((item) => (
+                  <tr key={item.key} className={T.tr}>
+                    {linkCell(
+                      item,
+                      <span className="inline-flex items-center gap-2">
+                        {item.label}
+                        {!item.done && (
+                          <RefreshCw size={12} className="animate-spin" />
+                        )}
+                      </span>,
+                      T.td,
+                    )}
+                    {linkCell(
+                      item,
+                      item.started ? formatNumber(item.factoryCount) : "...",
+                      T.tdRight,
+                    )}
+                    {linkCell(
+                      item,
+                      item.started ? formatNumber(item.challanCount) : "...",
+                      T.tdRight,
+                    )}
+                    {linkCell(
+                      item,
+                      item.started ? formatNumber(item.qty) : "...",
+                      T.tdRight,
+                    )}
                   </tr>
-                ) : (
-                  summaryRows.map((item) => (
-                    <tr key={item.key} className={T.tr}>
-                      <td className={T.td}>
-                        <button
-                          type="button"
-                          onClick={() => onOpen(item.key)}
-                          title={`Open ${item.label} in-transit`}
-                          className={linkBtn}
-                        >
-                          {item.label}
-                        </button>
-                      </td>
-                      <td className={T.tdRight}>
-                        <button
-                          type="button"
-                          onClick={() => onOpen(item.key)}
-                          title={`Open ${item.label} in-transit`}
-                          className={linkBtn}
-                        >
-                          {formatNumber(item.factoryCount)}
-                        </button>
-                      </td>
-                      <td className={T.tdRight}>
-                        <button
-                          type="button"
-                          onClick={() => onOpen(item.key)}
-                          title={`Open ${item.label} in-transit`}
-                          className={linkBtn}
-                        >
-                          {formatNumber(item.challanCount)}
-                        </button>
-                      </td>
-                      <td className={T.tdRight}>
-                        <button
-                          type="button"
-                          onClick={() => onOpen(item.key)}
-                          title={`Open ${item.label} in-transit`}
-                          className={linkBtn}
-                        >
-                          {formatNumber(item.qty)}
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
+                ))}
               </tbody>
 
-              {!loading && (
-                <tfoot>
-                  <tr>
-                    <td className={T.tfCell}>Total</td>
-                    <td className={`${T.tfCell} text-right tabular-nums`}>
-                      {formatNumber(totals.factoryCount)}
-                    </td>
-                    <td className={`${T.tfCell} text-right tabular-nums`}>
-                      {formatNumber(totals.challanCount)}
-                    </td>
-                    <td className={`${T.tfCell} text-right tabular-nums`}>
-                      {formatNumber(totals.qty)}
-                    </td>
-                  </tr>
-                </tfoot>
-              )}
+              <tfoot>
+                <tr>
+                  <td className={T.tfCell}>
+                    {loading ? "Total (loading)" : "Total"}
+                  </td>
+                  <td className={`${T.tfCell} text-right tabular-nums`}>
+                    {formatNumber(totals.factoryCount)}
+                  </td>
+                  <td className={`${T.tfCell} text-right tabular-nums`}>
+                    {formatNumber(totals.challanCount)}
+                  </td>
+                  <td className={`${T.tfCell} text-right tabular-nums`}>
+                    {formatNumber(totals.qty)}
+                  </td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         </div>
 
         <div className="mt-2 flex min-h-[24px] flex-wrap items-center justify-center gap-3 text-center text-xs text-slate-500">
-          {loading ? (
-            <span className="inline-flex items-center gap-2 font-semibold text-blue-600">
-              <RefreshCw size={14} className="animate-spin" /> Loading...
-            </span>
-          ) : capped ? (
+          {capped ? (
             <span className="font-semibold text-amber-700">
               Some types have more than {MAX_LOADED_ROWS} rows: counts cover the first {MAX_LOADED_ROWS} rows only.
             </span>
@@ -882,7 +943,7 @@ const SummaryView = ({ axiosRef, tabs, onOpen }) => {
 
 const InTransit = () => {
   const [mode, setMode] = useState("knitting");
-  // ===== ADDED ===== true = Summary tab is open, false = one of the 4 original tabs
+  // true = Summary tab is open, false = one of the 4 original tabs
   const [showSummary, setShowSummary] = useState(true);
   const [rows, setRows] = useState([]);
   const [error, setError] = useState("");
@@ -917,6 +978,7 @@ const InTransit = () => {
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [loadError, setLoadError] = useState(null); // a later page failed (Retry resumes)
+  const [progress, setProgress] = useState({ loaded: 0, total: null, pages: 0 });
 
   const genRef = useRef(0); // bumped to cancel in-flight requests
   const abortRef = useRef(null);
@@ -960,7 +1022,7 @@ const InTransit = () => {
     const type = orderTypeRef.current;
 
     try {
-      const params = { limit: PAGE_LIMIT };
+      const params = { limit: replace ? FIRST_PAGE_LIMIT : PAGE_LIMIT };
       if (cursor !== null && cursor !== undefined) params.cursor = cursor;
 
       const res = await axiosRef.current.get(`/api/movement/${type}/inTransit`, {
@@ -986,6 +1048,11 @@ const InTransit = () => {
         const seen = new Set(prev.map((r) => r.rowKey));
         return prev.concat(pageRows.filter((r) => !seen.has(r.rowKey)));
       });
+      setProgress((prev) => ({
+        loaded: (replace ? 0 : prev.loaded) + page.items.length,
+        total: page.total,
+        pages: (replace ? 0 : prev.pages) + 1,
+      }));
       if (replace) setInitialLoading(false);
 
       cursorRef.current = page.nextCursor;
@@ -1025,6 +1092,7 @@ const InTransit = () => {
     setError("");
     setLoadError(null);
     setInitialLoading(true);
+    setProgress({ loaded: 0, total: null, pages: 0 });
     fetchPage(gen, null, true);
   }, [cancelLoad, fetchPage]);
 
@@ -1418,6 +1486,20 @@ const InTransit = () => {
   const topSpacerHeight = winStart * ROW_HEIGHT;
   const bottomSpacerHeight = Math.max(0, totalDetail - winEnd) * ROW_HEIGHT;
 
+  /* ---------------- progress bar ---------------- */
+
+  const progressActive =
+    !error &&
+    !loadError &&
+    (initialLoading ||
+      loadingMore ||
+      (needAll && hasMore && !capReached));
+
+  const progressPercent = getPercent({
+    ...progress,
+    done: !initialLoading && !hasMore,
+  });
+
   /* ---------------- search box (shared by both views) ---------------- */
 
   const searchBox = (
@@ -1452,7 +1534,7 @@ const InTransit = () => {
     <div className="mt-2 flex min-h-[24px] flex-wrap items-center justify-center gap-3 text-center text-xs text-slate-500">
       {loadingMore && (
         <span className="inline-flex items-center gap-2 font-semibold text-blue-600">
-          <RefreshCw size={14} className="animate-spin" /> Loading more...
+          <RefreshCw size={14} className="animate-spin" /> Loading more... ({rows.length} rows so far)
         </span>
       )}
 
@@ -1488,7 +1570,7 @@ const InTransit = () => {
     </div>
   );
 
-  /* ---------------- ADDED: SUMMARY TAB RENDER ---------------- */
+  /* ---------------- SUMMARY TAB RENDER ---------------- */
 
   const summaryTabButtonClass = (active) =>
     `rounded-lg border px-5 py-2 text-xs font-bold tracking-wide transition ${active
@@ -1536,14 +1618,19 @@ const InTransit = () => {
 
   return (
     <div className="space-y-4">
+      <TopProgressBar
+        active={progressActive}
+        percent={progressPercent}
+        label={`Loading ${activeMode.label} in-transit...`}
+      />
+
       {/* ================= MODE BUTTONS + SEARCH + REFRESH ================= */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          {/* ADDED: Summary tab button */}
           <button
             type="button"
             onClick={() => setShowSummary(true)}
-            className="rounded-lg border border-slate-300 bg-white px-5 py-2 text-xs font-bold tracking-wide text-slate-600 transition hover:bg-slate-100"
+            className={summaryTabButtonClass(false)}
           >
             SUMMARY
           </button>
@@ -1556,10 +1643,7 @@ const InTransit = () => {
                 setShowSummary(false);
                 setMode(m.key);
               }}
-              className={`rounded-lg border px-5 py-2 text-xs font-bold tracking-wide transition ${mode === m.key
-                ? "border-slate-800 bg-slate-800 text-white shadow"
-                : "border-slate-300 bg-white text-slate-600 hover:bg-slate-100"
-                }`}
+              className={summaryTabButtonClass(mode === m.key)}
             >
               {m.label}
             </button>

@@ -22,7 +22,6 @@ import {
   Loader2,
   Pencil,
   Percent,
-  RotateCcw,
   Save,
   Scale,
   Tag,
@@ -31,6 +30,9 @@ import {
   TrendingUp,
   X,
 } from 'lucide-react'
+
+
+import useAxiosPrivate from '../../hooks/UseAxiosPrivate'
 
 // Export libraries are loaded only when the user clicks PDF / Excel.
 // Install once:  npm install exceljs jspdf jspdf-autotable
@@ -43,15 +45,15 @@ import {
 //                      Salary & Expenses are updated with the
 //                      "Add Salary & Expenses" button (modal, particulars
 //                      name wise, with remarks).
-//                      Everything is saved in ONE store.
 //   2. COMPARISON      particulars wise comparison of the 4 factories
 //                      for a month, a year or a custom period.
 //   3. MONTH WISE      month by month summary (income, expenditure,
 //                      profit & loss) or one item for the 4 factories.
 //
 // Total Income, Total Expenditure and Profit & Loss are calculated
-// automatically. The store is kept in localStorage (this browser). To use
-// an API, replace loadStore() and the save effect in the main component.
+// automatically. Data is loaded from GET /api/profit-loss. Edited fields
+// are kept separately until Submit is clicked, then only those fields are
+// sent with PUT /api/profit-loss.
 // --------------------------------------------------
 
 // --------------------------------------------------
@@ -102,7 +104,8 @@ const DEFAULT_YEAR = 2026
 const DEFAULT_MONTH = '2026-11'
 const YEAR_OPTIONS = Array.from({ length: 9 }, (_, i) => 2022 + i)
 
-const STORAGE_KEY = 'factory-profit-loss-v1'
+const EMPTY_STORE = { cells: {}, remarks: {} }
+const API_URL = '/api/profit-loss'
 
 // Particulars, in the same order as the Profit And Loss Account.
 // To add a new head, add one line here. Never change an existing key.
@@ -302,38 +305,42 @@ const parseAmount = (text) => {
 // STORE (all factories, all months)
 //   cells   = { 'factory|YYYY-MM|head': amount }
 //   remarks = { 'factory|YYYY-MM|head': text }
+//   edits have the same shape and hold changed fields only
 // --------------------------------------------------
 
-const buildSeedStore = () => {
-  const cells = {}
+// apply pending edits on top of the saved data (null / '' removes the value)
+const applyEdits = (saved, edits) => {
+  const next = { cells: { ...saved.cells }, remarks: { ...saved.remarks } }
 
-  Object.entries(SEED).forEach(([factoryKey, monthsData]) => {
-    Object.entries(monthsData).forEach(([ym, values]) => {
-      Object.entries(values).forEach(([headKey, value]) => {
-        if (value) cells[cellKey(factoryKey, ym, headKey)] = value
-      })
+  ;['cells', 'remarks'].forEach((group) => {
+    Object.entries(edits[group]).forEach(([key, value]) => {
+      if (value === null || value === '') delete next[group][key]
+      else next[group][key] = value
     })
   })
 
-  return { cells, remarks: {} }
+  return next
 }
 
-const loadStore = () => {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
+// only edited fields, one row per factory + month + particular
+const buildPayload = (edits) => {
+  const rows = {}
 
-    if (raw) {
-      const saved = JSON.parse(raw)
+  const add = (key, field, value) => {
+    const [factory, month, particular] = key.split('|')
 
-      if (saved && saved.cells) {
-        return { cells: saved.cells, remarks: saved.remarks || {} }
-      }
-    }
-  } catch (error) {
-    console.error(error)
+    rows[key] = rows[key] || { factory, month, particular }
+    rows[key][field] = value
   }
 
-  return buildSeedStore()
+  Object.entries(edits.cells).forEach(([key, value]) =>
+    add(key, 'amount', value),
+  )
+  Object.entries(edits.remarks).forEach(([key, value]) =>
+    add(key, 'remarks', value),
+  )
+
+  return Object.values(rows)
 }
 
 // --------------------------------------------------
@@ -886,8 +893,8 @@ const amountColor = (value) => (value < 0 ? 'text-red-600' : 'text-slate-900')
 
 // One editable amount cell of the factory sheet (used for Income).
 //   shows the formatted number; while typing it shows the raw text.
-//   Enter / Arrow keys move up and down.
-const NumCell = memo(({ id, value, row, col, label, onCommit }) => {
+//   Enter / Arrow keys move up and down. Edited cells are highlighted.
+const NumCell = memo(({ id, value, row, col, label, edited, onCommit }) => {
   const [draft, setDraft] = useState(null)
 
   const move = (step) => {
@@ -931,7 +938,9 @@ const NumCell = memo(({ id, value, row, col, label, onCommit }) => {
           move(-1)
         }
       }}
-      className="w-full h-full bg-transparent text-right font-mono text-[12px] text-slate-800 px-2 py-1.5 outline-none focus:bg-amber-50 focus:ring-1 focus:ring-inset focus:ring-amber-400"
+      className={`w-full h-full text-right font-mono text-[12px] text-slate-800 px-2 py-1.5 outline-none focus:bg-amber-50 focus:ring-1 focus:ring-inset focus:ring-amber-400 ${
+        edited ? 'bg-amber-100' : 'bg-transparent'
+      }`}
     />
   )
 })
@@ -1229,6 +1238,7 @@ const EntryView = ({
   factory,
   factoryTabs,
   store,
+  edits,
   year,
   setYear,
   onCells,
@@ -1459,7 +1469,8 @@ const EntryView = ({
               }
 
               const isTotal = line.type === 'total'
-              const isIncomeItem = !isTotal && line.key in HEAD_INDEX && HEAD_INDEX[line.key] < INCOME_HEADS.length
+              const isIncomeItem =
+                !isTotal && HEAD_INDEX[line.key] < INCOME_HEADS.length
 
               return (
                 <tr key={line.key} className="hover:bg-amber-50/40">
@@ -1474,38 +1485,52 @@ const EntryView = ({
                     {line.label}
                   </td>
 
-                  {months.map((ym, colIndex) =>
-                    isTotal ? (
+                  {months.map((ym, colIndex) => {
+                    const id = cellKey(factoryKey, ym, line.key)
+                    const edited = id in edits.cells || id in edits.remarks
+
+                    if (isTotal) {
+                      return (
+                        <td
+                          key={ym}
+                          className="bg-slate-100 border-b border-r border-slate-300 px-2 py-1.5 text-right font-mono font-bold text-slate-900"
+                        >
+                          {fmtBlank(valueOf(monthCalcs[colIndex], line.key))}
+                        </td>
+                      )
+                    }
+
+                    if (isIncomeItem) {
+                      return (
+                        <td
+                          key={ym}
+                          className="p-0 border-b border-r border-slate-200"
+                        >
+                          <NumCell
+                            id={id}
+                            value={cells[id]}
+                            row={HEAD_INDEX[line.key]}
+                            col={colIndex}
+                            label={`${line.label} ${monthLabel(ym)}`}
+                            edited={edited}
+                            onCommit={onCells}
+                          />
+                        </td>
+                      )
+                    }
+
+                    return (
                       <td
                         key={ym}
-                        className="bg-slate-100 border-b border-r border-slate-300 px-2 py-1.5 text-right font-mono font-bold text-slate-900"
+                        title={remarks[id] || undefined}
+                        className={`border-b border-r border-slate-200 px-2 py-1.5 text-right font-mono text-[12px] text-slate-800 ${
+                          edited ? 'bg-amber-100' : ''
+                        }`}
                       >
-                        {fmtBlank(valueOf(monthCalcs[colIndex], line.key))}
+                        {fmtBlank(cells[id])}
                       </td>
-                    ) : isIncomeItem ? (
-                      <td
-                        key={ym}
-                        className="p-0 border-b border-r border-slate-200"
-                      >
-                        <NumCell
-                          id={cellKey(factoryKey, ym, line.key)}
-                          value={cells[cellKey(factoryKey, ym, line.key)]}
-                          row={HEAD_INDEX[line.key]}
-                          col={colIndex}
-                          label={`${line.label} ${monthLabel(ym)}`}
-                          onCommit={onCells}
-                        />
-                      </td>
-                    ) : (
-                      <td
-                        key={ym}
-                        title={remarks[cellKey(factoryKey, ym, line.key)] || undefined}
-                        className="border-b border-r border-slate-200 px-2 py-1.5 text-right font-mono text-[12px] text-slate-800"
-                      >
-                        {fmtBlank(cells[cellKey(factoryKey, ym, line.key)])}
-                      </td>
-                    ),
-                  )}
+                    )
+                  })}
 
                   <td
                     className={`border-b border-slate-300 px-2 text-right font-mono font-bold text-slate-800 ${
@@ -1550,8 +1575,8 @@ const EntryView = ({
       <p className="mt-1 text-[11px] text-slate-400 text-right">
         Tip: Income is typed in the table (Enter / Arrow keys move up and down,
         you can paste a block copied from Excel). Salary &amp; Expenses are
-        updated with the Add Salary &amp; Expenses button. Changes are saved
-        automatically.
+        updated with the Add Salary &amp; Expenses button. Click Submit to save
+        your changes.
       </p>
 
       {expenseOpen && (
@@ -1576,7 +1601,7 @@ const EntryView = ({
 const CompareView = ({ store }) => {
   const { cells } = store
 
-  const [mode, setMode] = useState('month') // month | year | custom
+  const [mode, setMode] = useState('year') // month | year | custom
   const [month, setMonth] = useState(DEFAULT_MONTH)
   const [yearSel, setYearSel] = useState(DEFAULT_YEAR)
   const [from, setFrom] = useState(`${DEFAULT_YEAR}-01`)
@@ -1597,10 +1622,12 @@ const CompareView = ({ store }) => {
   const period = periodLabel(range.from, range.to)
 
   const filtered =
-    mode !== 'month' || month !== DEFAULT_MONTH || search !== '' || hideEmpty
+    mode !== 'year' ||
+    yearSel !== DEFAULT_YEAR ||
+    search !== '' || hideEmpty
 
   const clearFilters = () => {
-    setMode('month')
+    setMode('year')
     setMonth(DEFAULT_MONTH)
     setYearSel(DEFAULT_YEAR)
     setFrom(`${DEFAULT_YEAR}-01`)
@@ -1810,6 +1837,12 @@ const CompareView = ({ store }) => {
             : exportError
         }
       />
+
+      {!rangeInvalid && !hasAmount(combined) && (
+        <p className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          No data for {period}. Choose another month or year.
+        </p>
+      )}
 
       <ReportHeader title={COMPARE_TITLE} period={period} />
 
@@ -2174,58 +2207,146 @@ const MAIN_TABS = [
 ]
 
 const ProfitLoss = () => {
-  const [store, setStore] = useState(loadStore)
+  const axiosPrivate = useAxiosPrivate()
+
+  const [saved, setSaved] = useState(EMPTY_STORE) // data from the database
+  const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [reloadCount, setReloadCount] = useState(0)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const [message, setMessage] = useState('')
+  const [edits, setEdits] = useState(EMPTY_STORE) // changed fields only
   const [mainTab, setMainTab] = useState('entry')
   const [activeFactory, setActiveFactory] = useState(DEFAULT_FACTORY)
   const [year, setYear] = useState(DEFAULT_YEAR)
 
-  // save every change (replace with an API call if needed)
+  // what the screens show = saved data + pending edits
+  const store = useMemo(() => applyEdits(saved, edits), [saved, edits])
+  const payload = useMemo(() => buildPayload(edits), [edits])
+  const dirty = payload.length > 0
+
+  // load saved data (again when "Try again" is clicked)
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(store))
-    } catch (error) {
-      console.error(error)
+    const controller = new AbortController()
+
+    const load = async () => {
+      setLoading(true)
+      setLoadError('')
+
+      try {
+        const { data } = await axiosPrivate.get(API_URL, {
+          signal: controller.signal,
+        })
+
+        setSaved({ cells: data.cells || {}, remarks: data.remarks || {} })
+        setLoading(false)
+      } catch (error) {
+        if (controller.signal.aborted) return
+
+        console.error(error)
+        setLoadError(
+          error.response?.data?.message || 'Could not load the data.',
+        )
+        setLoading(false)
+      }
     }
-  }, [store])
+
+    load()
+
+    return () => controller.abort()
+  }, [axiosPrivate, reloadCount])
+
+  // hide the success message after a few seconds
+  useEffect(() => {
+    if (!message) return undefined
+
+    const timer = setTimeout(() => setMessage(''), 3000)
+
+    return () => clearTimeout(timer)
+  }, [message])
+
+  // warn before leaving with unsubmitted changes
+  useEffect(() => {
+    if (!dirty) return undefined
+
+    const warn = (event) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+
+    window.addEventListener('beforeunload', warn)
+
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
 
   // updates = [[cellKey, text], ...]  (empty text clears the cell)
-  const handleCells = useCallback((updates) => {
-    setStore((previous) => {
-      const cells = { ...previous.cells }
+  const handleCells = useCallback(
+    (updates) => {
+      setEdits((previous) => {
+        const cells = { ...previous.cells }
 
-      updates.forEach(([key, text]) => {
-        const value = parseAmount(text)
+        updates.forEach(([key, text]) => {
+          const value = parseAmount(text)
 
-        if (value === null) delete cells[key]
-        else if (value !== undefined) cells[key] = value
+          if (value === undefined) return
+
+          // same as the saved value = not an edit
+          if (num(value) === num(saved.cells[key])) delete cells[key]
+          else cells[key] = value
+        })
+
+        return { ...previous, cells }
       })
-
-      return { ...previous, cells }
-    })
-  }, [])
+    },
+    [saved],
+  )
 
   // updates = [[cellKey, text], ...]  (empty text clears the remark)
-  const handleRemarks = useCallback((updates) => {
-    setStore((previous) => {
-      const remarks = { ...(previous.remarks || {}) }
+  const handleRemarks = useCallback(
+    (updates) => {
+      setEdits((previous) => {
+        const remarks = { ...previous.remarks }
 
-      updates.forEach(([key, text]) => {
-        const clean = String(text ?? '').trim()
+        updates.forEach(([key, text]) => {
+          const clean = String(text ?? '').trim()
 
-        if (clean) remarks[key] = clean
-        else delete remarks[key]
+          if (clean === (saved.remarks[key] || '')) delete remarks[key]
+          else remarks[key] = clean
+        })
+
+        return { ...previous, remarks }
       })
+    },
+    [saved],
+  )
 
-      return { ...previous, remarks }
-    })
-  }, [])
+  const handleSubmit = async () => {
+    setSaving(true)
+    setSaveError('')
+    setMessage('')
+    console.log('Profit & Loss payload:', payload)
 
-  const handleReset = () => {
-    const ok = window.confirm(
-      'Reset all 4 factories to the sample data?\nEverything you typed will be lost.',
-    )
+    try {
+      await axiosPrivate.put(API_URL, { changes: payload })
 
-    if (ok) setStore(buildSeedStore())
+      setSaved(store)
+      setEdits(EMPTY_STORE)
+      setMessage('Changes saved.')
+    } catch (error) {
+      // edits are kept, so the user can submit again
+      console.error(error)
+      setSaveError(
+        error.response?.data?.message || 'Save failed. Please try again.',
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleDiscard = () => {
+    setEdits(EMPTY_STORE)
+    setSaveError('')
   }
 
   const factory = FACTORIES.find((item) => item.key === activeFactory)
@@ -2255,21 +2376,10 @@ const ProfitLoss = () => {
       style={{ fontFamily: "'Inter', 'Segoe UI', system-ui, sans-serif" }}
       className="w-full min-w-0 p-3"
     >
-      <div className="mb-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <h1 className="text-lg md:text-xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-          <Scale className="text-amber-600" size={24} />
-          FACTORY PROFIT AND LOSS
-        </h1>
-
-        <button
-          onClick={handleReset}
-          className="flex items-center gap-1.5 text-sm font-semibold text-slate-700 hover:bg-slate-100 px-4 py-2 rounded-lg border border-slate-300 bg-white"
-          title="Replace everything with the sample data"
-        >
-          <RotateCcw size={15} />
-          Reset Sample Data
-        </button>
-      </div>
+      <h1 className="mb-2 text-lg md:text-xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
+        <Scale className="text-amber-600" size={24} />
+        FACTORY PROFIT AND LOSS
+      </h1>
 
       <div className="mb-2 flex items-center gap-1 border-b border-slate-200 overflow-x-auto">
         {MAIN_TABS.map((tab) => {
@@ -2293,12 +2403,34 @@ const ProfitLoss = () => {
         })}
       </div>
 
-      {mainTab === 'entry' && (
+      <ErrorBar message={saveError} />
+
+      {loading && (
+        <div className="flex items-center justify-center gap-2 py-20 text-sm text-slate-500">
+          <Loader2 size={18} className="animate-spin" />
+          Loading...
+        </div>
+      )}
+
+      {!loading && loadError && (
+        <div className="py-10 text-center">
+          <p className="mb-3 text-sm text-red-700">{loadError}</p>
+          <button
+            onClick={() => setReloadCount((count) => count + 1)}
+            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            Try again
+          </button>
+        </div>
+      )}
+
+      {!loading && !loadError && mainTab === 'entry' && (
         <EntryView
           key={factory.key}
           factory={factory}
           factoryTabs={factoryTabs}
           store={store}
+          edits={edits}
           year={year}
           setYear={setYear}
           onCells={handleCells}
@@ -2306,42 +2438,57 @@ const ProfitLoss = () => {
         />
       )}
 
-      {mainTab === 'compare' && <CompareView store={store} />}
+      {!loading && !loadError && mainTab === 'compare' && (
+        <CompareView store={store} />
+      )}
 
-      {mainTab === 'monthwise' && (
+      {!loading && !loadError && mainTab === 'monthwise' && (
         <MonthWiseView store={store} year={year} setYear={setYear} />
+      )}
+
+      {/* blocks editing while the request is running */}
+      {saving && <div className="fixed inset-0 z-30 cursor-wait" />}
+
+      {message && !dirty && (
+        <div
+          role="status"
+          className="fixed bottom-4 right-4 z-40 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-2xl"
+        >
+          {message}
+        </div>
+      )}
+
+      {/* visible only when something is edited */}
+      {dirty && (
+        <div className="fixed bottom-4 right-4 z-40 flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xl">
+          <span className="text-sm text-slate-700">
+            {payload.length} edited field{payload.length > 1 ? 's' : ''}
+          </span>
+
+          <button
+            onClick={handleDiscard}
+            disabled={saving}
+            className="disabled:opacity-50 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+          >
+            Discard
+          </button>
+
+          <button
+            onClick={handleSubmit}
+            disabled={saving}
+            className="disabled:opacity-50 flex items-center gap-1.5 rounded-lg bg-amber-600 px-5 py-2 text-sm font-semibold text-white hover:bg-amber-700"
+          >
+            {saving ? (
+              <Loader2 size={15} className="animate-spin" />
+            ) : (
+              <Save size={15} />
+            )}
+            {saving ? 'Saving...' : 'Submit'}
+          </button>
+        </div>
       )}
     </div>
   )
 }
 
 export default ProfitLoss
-
-// --------------------------------------------------
-// SAMPLE DATA  (the November-2026 Profit And Loss Account screenshot)
-// The screenshot has no factory name, so it is placed under SM Sourcing.
-// Change "sm" to act / atl / mango if needed. To start empty set SEED = {}.
-// --------------------------------------------------
-
-const SEED = {
-  sm: {
-    '2026-11': {
-      inc_sewing: 39817355,
-      inc_printing: 1232109,
-      inc_jhute: 774400,
-      salary_garments: 34373888,
-      salary_printing: 1865366,
-      sewing_cont: 12490000,
-      tiffin: 657456,
-      worker_transport: 70000,
-      security: 628000,
-      electricity: 1200000,
-      machine_rent: 461700,
-      floor_rent: 2500000,
-      internet: 9000,
-      festival_bonus: 1500000,
-      cover_van: 50000,
-      earn_leave: 472948,
-    },
-  },
-}

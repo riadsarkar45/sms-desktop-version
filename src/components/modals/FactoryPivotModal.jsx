@@ -1,4 +1,35 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ExcelJS from "exceljs";
+
+/* ---------- helpers (must live outside the component: module-level functions use them) ---------- */
+const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+const fmt = (v) =>
+    Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/* "2026-12-22" -> "22/12/2026" */
+const fmtYmd = (s) => {
+    const [y, m, d] = String(s).slice(0, 10).split("-");
+    return d ? `${d}/${m}/${y}` : String(s);
+};
+
+/* total CSS zoom applied to an element (its own and all parents) */
+const getZoom = (el) => {
+    let zoom = 1;
+    while (el) {
+        const z = parseFloat(window.getComputedStyle(el).zoom);
+        if (z) zoom *= z;
+        el = el.parentElement;
+    }
+    return zoom;
+};
+
+/* position of the element a popup should open under */
+const anchorOf = (el) => {
+    const r = el.getBoundingClientRect();
+    return { left: r.left, bottom: r.bottom, zoom: getZoom(el) };
+};
+
 const PIVOT_FIELDS = [
     { key: "buyerName", label: "Buyer Name", group: "General", type: "dimension" },
     { key: "jobNo", label: "Job No", group: "General", type: "dimension" },
@@ -176,8 +207,6 @@ const addToAcc = (acc, rec, spec) => {
     acc.count += 1;
 };
 
-
-
 const finalize = (acc, agg) => {
     if (!acc || acc.count === 0) return null;
     if (agg === "sum") return acc.sum;
@@ -260,12 +289,12 @@ const buildPivot = ({ records, config }) => {
 
     const colList = colFields.length
         ? [...colMap.values()].sort((a, b) => {
-              for (let i = 0; i < colFields.length; i++) {
-                  const c = compareKeys(a[i], b[i]);
-                  if (c !== 0) return c;
-              }
-              return 0;
-          })
+            for (let i = 0; i < colFields.length; i++) {
+                const c = compareKeys(a[i], b[i]);
+                if (c !== 0) return c;
+            }
+            return 0;
+        })
         : [];
     const colKeys = colList.map((t) => t.join(SEP));
 
@@ -537,7 +566,7 @@ const DRAG_THRESHOLD = 6; // pixels the mouse must move before a drag starts
    Values hold measures and can only be reordered among themselves. */
 const canDropInto = (srcArea, dstArea) => (srcArea === "values" ? dstArea === "values" : dstArea !== "values");
 
-export const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, tabKey, dateFrom, dateTo, monthsKey, axiosSecure }) => {
+export const FactoryPivotModal = ({ isOpen, HEADER_BG, onClose, factory, orderType, tabKey, dateFrom, dateTo, monthsKey, axiosSecure }) => {
     // no process order type = Finish Fabric tab (Yarn Store has no stock view)
     const finishMode = !orderType && tabKey !== "yarnStore";
     const [records, setRecords] = useState([]);
@@ -1627,19 +1656,19 @@ export const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, tabKey,
                                             <tr>
                                                 {pivot.rowFields.length
                                                     ? pivot.rowFields.map((f, fi) => {
-                                                          const dp = dragProps("rows", fi, FIELD_LABEL[f] || f);
-                                                          return (
-                                                              <th
-                                                                  key={f}
-                                                                  rowSpan={showCells ? 2 : 1}
-                                                                  {...dp.attrs}
-                                                                  style={{ ...th, textAlign: "left", minWidth: 120, ...dp.style }}
-                                                              >
-                                                                  <span style={{ opacity: 0.6, marginRight: 6 }}>⠿</span>
-                                                                  {FIELD_LABEL[f]}
-                                                              </th>
-                                                          );
-                                                      })
+                                                        const dp = dragProps("rows", fi, FIELD_LABEL[f] || f);
+                                                        return (
+                                                            <th
+                                                                key={f}
+                                                                rowSpan={showCells ? 2 : 1}
+                                                                {...dp.attrs}
+                                                                style={{ ...th, textAlign: "left", minWidth: 120, ...dp.style }}
+                                                            >
+                                                                <span style={{ opacity: 0.6, marginRight: 6 }}>⠿</span>
+                                                                {FIELD_LABEL[f]}
+                                                            </th>
+                                                        );
+                                                    })
                                                     : <th rowSpan={showCells ? 2 : 1} style={th}></th>}
                                                 {showCells &&
                                                     renderColList.map((tuple, ci) => (
@@ -1689,16 +1718,16 @@ export const FactoryPivotModal = ({ isOpen, onClose, factory, orderType, tabKey,
                                                 <tr key={entry.key}>
                                                     {pivot.rowFields.length
                                                         ? pivot.rowFields.map((f, l) => {
-                                                              const span = pivot.rowSpans[ri][l];
-                                                              if (span === 0) return null;
-                                                              // a merged cell must not reach past the rows that are rendered
-                                                              const visibleSpan = Math.min(span, renderRows.length - ri);
-                                                              return (
-                                                                  <td key={f} rowSpan={visibleSpan} style={tdLabel}>
-                                                                      {entry.tuple[l]}
-                                                                  </td>
-                                                              );
-                                                          })
+                                                            const span = pivot.rowSpans[ri][l];
+                                                            if (span === 0) return null;
+                                                            // a merged cell must not reach past the rows that are rendered
+                                                            const visibleSpan = Math.min(span, renderRows.length - ri);
+                                                            return (
+                                                                <td key={f} rowSpan={visibleSpan} style={tdLabel}>
+                                                                    {entry.tuple[l]}
+                                                                </td>
+                                                            );
+                                                        })
                                                         : <td style={tdLabel}>All</td>}
                                                     {showCells &&
                                                         renderColKeys.map((ck) =>

@@ -1094,7 +1094,7 @@ const PartyStockGlance = () => {
                 // only the 4 process tabs send an orderType; Finish Fabric / Yarn Store stay unfiltered
                 setDetailOrderType(ORDER_TYPE_KEYS.has(cfg.key) ? cfg.key : "");
                 setIsPivotOpen(true);
-              }
+            }
             : undefined;
 
     const rowTitle = isClickableFactoryTab
@@ -1406,6 +1406,8 @@ const PartyStockGlance = () => {
             {/* mounted only after a factory is clicked */}
             {detailFactory !== null && (
                 <FactoryPivotModal
+                    round2={round2}
+                    HEADER_BG={HEADER_BG}
                     isOpen={isPivotOpen}
                     onClose={() => setIsPivotOpen(false)}
                     factory={detailFactory}

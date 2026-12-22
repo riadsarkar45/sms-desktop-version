@@ -5,12 +5,88 @@ import useAxiosPrivate from '../../hooks/UseAxiosPrivate';
 
 const SPINNING_URL = '/api/spinning-movement-challan';
 const KNITTING_URL = '/api/challan-movement/knittingOrder';
+const YARN_DYE_URL = '/api/challan-movement/yarnDyeingOrder';
 const KNITTING_PAGE_LIMIT = 100;
 const KNITTING_MAX_PAGES = 600;
 
 // Rows shown when the page opens, and rows added each time the user scrolls near the bottom
 const INITIAL_ROWS = 40;
 const LOAD_MORE_ROWS = 40;
+
+/* ------------------------- Table theme (Style Requirement) ------------------------- */
+const THEME = {
+  head: '#FCE4D6',   // peach header / total rows
+  grid: '#5F9EA0',   // teal grid lines
+  cell: '#FFFFFF',   // body cells
+  text: '#111827',
+};
+const LINE = `1px solid ${THEME.grid}`;
+
+/* ------------------------- Full screen table height ------------------------- */
+// The table box takes all the screen height left below it (works with the ERP zoom too)
+const MIN_TABLE_HEIGHT = 300;
+
+function useFitHeight(ref, reserve) {
+  const [height, setHeight] = useState(480);
+
+  const measure = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const ratio = el.offsetWidth ? rect.width / el.offsetWidth : 1;
+    const scale = ratio > 0.2 && ratio < 5 ? ratio : 1;
+    const viewH = window.visualViewport?.height || window.innerHeight;
+
+    // position of the box as if nothing were scrolled
+    let top = rect.top + (window.scrollY || 0);
+    let node = el.parentElement;
+    while (node && node !== document.body && node !== document.documentElement) {
+      top += node.scrollTop * scale;
+      node = node.parentElement;
+    }
+
+    const next = Math.max(MIN_TABLE_HEIGHT, Math.floor((viewH - top) / scale - reserve));
+    setHeight((prev) => (Math.abs(prev - next) > 1 ? next : prev));
+  }, [ref, reserve]);
+
+  useLayoutEffect(() => {
+    measure();
+  });
+
+  useEffect(() => {
+    window.addEventListener('resize', measure);
+    const timer = setInterval(measure, 800); // ERP zoom / sidebar changes
+    return () => {
+      window.removeEventListener('resize', measure);
+      clearInterval(timer);
+    };
+  }, [measure]);
+
+  return height;
+}
+
+/* ------------------------- Filter dropdown position ------------------------- */
+// Centres the dropdown under the clicked column and keeps it inside the screen
+const positionUnder = (anchor, pop) => {
+  if (!anchor || !pop) return;
+  for (let i = 0; i < 4; i++) {
+    const a = anchor.getBoundingClientRect();
+    const p = pop.getBoundingClientRect();
+    if (!p.width || !p.height) return;
+    const vw = window.visualViewport?.width || window.innerWidth;
+    const vh = window.visualViewport?.height || window.innerHeight;
+    const left = Math.max(8, Math.min(a.left + a.width / 2 - p.width / 2, vw - p.width - 8));
+    let top = a.bottom + 4;
+    if (top + p.height > vh - 8) top = Math.max(8, vh - p.height - 8);
+    const dx = left - p.left;
+    const dy = top - p.top;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) break;
+    const ratio = pop.offsetWidth ? p.width / pop.offsetWidth : 1;
+    pop.style.left = `${(parseFloat(pop.style.left) || 0) + dx / ratio}px`;
+    pop.style.top = `${(parseFloat(pop.style.top) || 0) + dy / ratio}px`;
+  }
+  pop.style.visibility = 'visible';
+};
 
 const COLUMNS = [
   { key: 'date', label: 'DATE', type: 'date', width: 110 },
@@ -19,15 +95,11 @@ const COLUMNS = [
   { key: 'lcNumber', label: 'LC NUMBER', type: 'text', width: 110 },
   { key: 'supplierName', label: 'SUPPLIER NAME', type: 'text', width: 160 },
   { key: 'jobNumber', label: 'JOB NUMBER', type: 'text', width: 110 },
-  { key: 'order', label: 'ORDER', type: 'text', width: 100 },
   { key: 'color', label: 'COLOR', type: 'text', width: 90 },
   { key: 'fabricComposition', label: 'FABRIC COMPOSITION', type: 'text', width: 170 },
-  { key: 'fabricWidth', label: 'FABRIC WIDTH', type: 'text', width: 110 },
   { key: 'yarnCount', label: 'YARN COUNT', type: 'text', width: 100 },
   { key: 'composition', label: 'COMPOSITION', type: 'text', width: 120 },
   { key: 'lot', label: 'LOT', type: 'text', width: 90 },
-  { key: 'yarnReceivedQty', label: 'YARN RECEIVED QTY (SPINNING)', type: 'numeric', width: 150 },
-  { key: 'yarnReturnQty', label: 'YARN RETURN QTY (SPINNING)', type: 'numeric', width: 150 },
   { key: 'yarnDeliveryQty', label: 'YARN DELIVERY QTY (KNITTING)', type: 'numeric', width: 150 },
   { key: 'returnReceivedQty', label: 'RETURN RECEIVED QTY (FROM KNITTING)', type: 'numeric', width: 160 },
   { key: 'from', label: 'FROM', type: 'text', width: 100 },
@@ -215,8 +287,13 @@ const emptyRow = () => ({
   date: '', challanNo: '', piNo: '', lcNumber: '', supplierName: '', jobNumber: '', order: '',
   color: '', fabricComposition: '', fabricWidth: '', yarnCount: '', composition: '', lot: '',
   yarnReceivedQty: 0, yarnReturnQty: 0, yarnDeliveryQty: 0, returnReceivedQty: 0,
-  from: '', to: '', remarks: '',
+  from: '', to: '', remarks: '', itemId: '',
 });
+
+// API values can be plain text or an object like { id, name }
+const textOf = (v) => (
+  v && typeof v === 'object' ? pick(v.name, v.composition, v.yarnCount, v.lotNo) : pick(v)
+);
 
 // Spinning movement -> rows (Received From Spinning / Return To Spinning)
 const flattenSpinning = (apiData) => {
@@ -237,13 +314,33 @@ const flattenSpinning = (apiData) => {
       piNo: pick(po.piNo, item.piNo, movement.piNo),
       lcNumber: pick(po.lcNo, item.lcNo, movement.lcNo),
       supplierName: pick(po.supplierName, item.supplierName, movement.supplierName),
-      yarnCount: item.yarnCount || '',
+      yarnCount: pick(movement.yarnCount, item.yarnCount),
       composition: compositionName,
+      lot: pick(movement.lotNo, movement.lot, item.lotNo, item.lot),
+      poItemId: item.id ?? movement.yarnPoItemsId ?? movement.compositionId ?? null,
+      itemId: pick(item.id, movement.yarnPoItemsId),
       yarnReceivedQty: isReceived ? qty : 0,
       yarnReturnQty: isReturned ? qty : 0,
       remarks: pick(po.remarks, item.remarks, movement.remarks),
     };
   });
+};
+
+// A delivery may carry several yarn lines (one per lot). If your API uses another
+// array name for them, add it here.
+const YARN_LINE_KEYS = ['yarnItems', 'yarnDetails', 'yarnLots', 'lots'];
+const lineQty = (line) => Number(line?.deliveryQty ?? line?.qty ?? line?.quantity) || 0;
+
+// Lines are used only when their quantities add up to the delivery quantity,
+// so the totals can never be doubled or lost.
+const yarnLinesOf = (dv, totalQty) => {
+  for (const key of YARN_LINE_KEYS) {
+    const lines = dv?.[key];
+    if (!Array.isArray(lines) || !lines.length) continue;
+    const sum = lines.reduce((s, l) => s + lineQty(l), 0);
+    if (lines.every((l) => lineQty(l) > 0) && Math.abs(sum - totalQty) < 0.01) return lines;
+  }
+  return null;
 };
 
 // Knitting challan/delivery records -> rows (Yarn Delivery / Yarn Return)
@@ -252,24 +349,51 @@ const flattenKnitting = (apiData) => {
   const rows = [];
   const extractJobNo = (item) => item?.workOrder?.jobNo || (typeof item?.workOrder === 'string' ? item.workOrder : '') || '';
 
-  const addRow = (source, parent, dv, index) => {
+  const addRow = (parent, dv, index, rowId) => {
     const type = String(dv?.deliveryType || '').toLowerCase().replace(/[\s_-]+/g, '');
-    const qty = Number(dv?.deliveryQty ?? dv?.totalQty) || 0;
+    const totalQty = Number(dv?.deliveryQty ?? dv?.totalQty) || 0;
     const isDelivery = type.includes('yarndelivery');
     const isReturn = type.includes('yarnreturn');
     if (!isDelivery && !isReturn) return; // greige received etc. are not yarn movement
-    rows.push({
-      ...emptyRow(),
-      id: `knit-${dv?.id ?? parent?.id ?? 'x'}-${parent?.id ?? ''}-${index}`,
-      date: toDateKey(dv?.deliveryDate || dv?.challanDate || parent?.deliveryDate || parent?.challanDate),
-      challanNo: String(dv?.challanNo ?? parent?.challanNo ?? ''),
-      jobNumber: String(extractJobNo(parent) || '-'),
-      color: dv?.color || parent?.color || '',
-      composition: dv?.composition || parent?.composition || '',
-      yarnDeliveryQty: isDelivery ? qty : 0,
-      returnReceivedQty: isReturn ? qty : 0,
-      from: dv?.fromFactory || parent?.fromFactory || '',
-      to: dv?.toFactory || parent?.toFactory || '',
+
+    const lines = yarnLinesOf(dv, totalQty);
+    (lines || [null]).forEach((line, n) => {
+      const qty = line ? lineQty(line) : totalQty;
+      // yarn details saved with this delivery: the line first, then the delivery, then the order
+      const yi = line?.yarnPoItems || dv?.yarnPoItems || parent?.yarnPoItems || {};
+      const po = yi.yarnPo || yi.yarnPO || {};
+      const src = [line, yi, dv, parent];
+      const first = (...keys) => {
+        for (const obj of src) {
+          for (const k of keys) {
+            const v = textOf(obj?.[k]);
+            if (v) return v;
+          }
+        }
+        return '';
+      };
+      rows.push({
+        ...emptyRow(),
+        id: `knit-${rowId}${line ? `-${n}` : ''}`,
+        date: toDateKey(dv?.deliveryDate || dv?.challanDate || parent?.deliveryDate || parent?.challanDate),
+        challanNo: String(dv?.challanNo ?? parent?.challanNo ?? ''),
+        jobNumber: String(extractJobNo(parent) || '-'),
+        color: textOf(dv?.color) || textOf(parent?.color),
+        fabricComposition: textOf(dv?.composition) || textOf(parent?.composition),
+        // "composition" on the delivery/order is the FABRIC composition, so yarn
+        // composition is read only from the yarn line / yarn item
+        composition: textOf(line?.yarnComposition) || textOf(dv?.yarnComposition) || textOf(yi.composition),
+        yarnCount: first('yarnCount'),
+        lot: first('lotNo', 'lot'),
+        piNo: pick(po.piNo) || first('piNo'),
+        lcNumber: pick(po.lcNo) || first('lcNo', 'lcNumber'),
+        supplierName: pick(po.supplierName) || first('supplierName'),
+        itemId: pick(line?.yarnPoItemsId, yi.id, dv?.yarnPoItemsId),
+        yarnDeliveryQty: isDelivery ? qty : 0,
+        returnReceivedQty: isReturn ? qty : 0,
+        from: dv?.fromFactory || parent?.fromFactory || '',
+        to: dv?.toFactory || parent?.toFactory || '',
+      });
     });
   };
 
@@ -278,10 +402,44 @@ const flattenKnitting = (apiData) => {
     if (Array.isArray(item.deliveries) && item.deliveries.length > 0) {
       item.deliveries.forEach((dv, j) => {
         if (dv?.challanNo === undefined || dv?.challanNo === null) return;
-        addRow(dv, item, dv, `${i}-${j}`);
+        addRow(item, dv, `${i}-${j}`, dv.id != null ? `d${dv.id}` : `x${item.id ?? i}-${i}-${j}`);
       });
     } else if (item.challanNo !== undefined && item.challanNo !== null) {
-      addRow(item, item, item, `${i}`);
+      addRow(item, item, `${i}`, item.id != null ? `p${item.id}` : `x${i}`);
+    }
+  });
+  return rows;
+};
+
+// Yarn dyeing challan records -> rows for the Daily Transaction tab only.
+// A deliveryType containing "receive" or "return" = received from the yarn dyed factory,
+// otherwise a type containing "delivery" = delivered to the yarn dyed factory.
+const flattenYarnDye = (apiData) => {
+  if (!Array.isArray(apiData)) return [];
+  const rows = [];
+  const addRow = (dv, parent) => {
+    if (dv?.challanNo === undefined || dv?.challanNo === null) return;
+    const type = String(dv?.deliveryType || '').toLowerCase().replace(/[\s_-]+/g, '');
+    const qty = Number(dv?.deliveryQty ?? dv?.totalQty) || 0;
+    const isReceived = type.includes('receive') || type.includes('return');
+    const isDelivery = !isReceived && type.includes('delivery');
+    if (!isDelivery && !isReceived) {
+      console.warn('Yarn dyeing deliveryType not counted:', dv?.deliveryType);
+      return;
+    }
+    rows.push({
+      date: toDateKey(dv?.deliveryDate || dv?.challanDate || parent?.deliveryDate || parent?.challanDate),
+      ydDeliveryQty: isDelivery ? qty : 0,
+      ydReceivedQty: isReceived ? qty : 0,
+    });
+  };
+
+  apiData.forEach((item) => {
+    if (!item) return;
+    if (Array.isArray(item.deliveries) && item.deliveries.length > 0) {
+      item.deliveries.forEach((dv) => addRow(dv, item));
+    } else {
+      addRow(item, item);
     }
   });
   return rows;
@@ -295,8 +453,142 @@ const unwrapPage = (res) => {
   return { items: [], nextCursor: null, hasMore: false };
 };
 
+// Fills the blank PI, LC, supplier, yarn composition and count of knitting rows from the
+// spinning movement / yarn stock. Values are never joined: when several records match, one is
+// used, so PI, LC and supplier belong to the same purchase.
+const SPIN_FIELDS = ['piNo', 'lcNumber', 'supplierName', 'composition', 'yarnCount'];
+// "100% Cotton" and "100%  COTTON" are the same value
+const norm = (v) => String(v ?? '').replace(/\s+/g, '').toLowerCase();
+
+const findMatches = (row, sources) => {
+  let list = [];
+  // 1. the exact yarn item the user delivered
+  if (row.itemId) list = sources.filter((s) => s.itemId && String(s.itemId) === String(row.itemId));
+  if (list.length) {
+    const sameLot = list.filter((s) => norm(s.lot) === norm(row.lot));
+    return row.lot && sameLot.length ? sameLot : list;
+  }
+  // 2. lot and / or PI. Yarn count alone is shared by many PIs, so it is never used by itself
+  if (!row.lot && !row.piNo) return [];
+  list = sources.filter((s) => (!row.lot || norm(s.lot) === norm(row.lot)) && (!row.piNo || norm(s.piNo) === norm(row.piNo)));
+  // every other detail already on the delivery narrows the result further
+  ['yarnCount', 'composition', 'lcNumber', 'supplierName'].forEach((f) => {
+    if (!row[f]) return;
+    // a record with a blank value cannot contradict the delivery
+    list = list.filter((s) => !s[f] || norm(s[f]) === norm(row[f]));
+  });
+  return list;
+};
+
+const filledCount = (m) => SPIN_FIELDS.filter((f) => m[f]).length;
+
+const fillFromSpinning = (rows, sources) => rows.map((row) => {
+  const blank = SPIN_FIELDS.filter((f) => !row[f]);
+  if (!blank.length) return row;
+  const matches = findMatches(row, sources);
+  if (!matches.length) return row;
+  // the most complete record (the first one when equal)
+  const best = matches.reduce((a, b) => (filledCount(b) > filledCount(a) ? b : a));
+  const samePi = matches.filter((m) => norm(m.piNo) === norm(best.piNo));
+  const next = { ...row };
+  blank.forEach((f) => { next[f] = best[f] || samePi.find((m) => m[f])?.[f] || ''; });
+  return next;
+});
+
 // Cell value as text (used by the column filters)
-const cellText = (row, key) => String(row[key] ?? '');
+const cellText = (row, key) => (
+  NUMERIC_KEYS.includes(key) ? (parseFloat(row[key]) || 0).toFixed(2) : String(row[key] ?? '')
+);
+
+/* ------------------------- PI data (same API as ChallanRecordModal) ------------------------- */
+const piCache = new Map(); // piNo -> PI list
+
+// Completes spinning rows with LC, supplier and composition from their PI
+function useSpinningWithPiData(spinRows) {
+  const { fetchData } = useFetchData();
+  const fetchRef = useRef(fetchData);
+  fetchRef.current = fetchData;
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const missing = [...new Set(
+      spinRows
+        .filter((r) => r.piNo && (!r.lcNumber || !r.supplierName || !r.composition))
+        .map((r) => r.piNo),
+    )].filter((piNo) => !piCache.has(piNo));
+    if (!missing.length) return undefined;
+
+    const load = async () => {
+      // a few PIs at a time, so the server is not flooded
+      for (let i = 0; i < missing.length && !cancelled; i += 5) {
+        await Promise.all(missing.slice(i, i + 5).map(async (piNo) => {
+          try {
+            const res = await fetchRef.current(`/api/yarn-purchase-data/${encodeURIComponent(piNo)}`);
+            const list = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : null;
+            if (list) piCache.set(piNo, list);
+          } catch (e) {
+            console.error('Failed to fetch PI data:', piNo, e);
+          }
+        }));
+        if (!cancelled) setVersion((v) => v + 1);
+      }
+    };
+    load();
+    return () => { cancelled = true; };
+  }, [spinRows]);
+
+  return useMemo(() => spinRows.map((row) => {
+    const list = piCache.get(row.piNo);
+    if (!list?.length) return row;
+
+    // the PI that holds this item, and the item itself
+    const sameItem = (it) => row.poItemId !== null && String(it?.id) === String(row.poItemId);
+    const pi = list.find((p) => (p?.items ?? []).some(sameItem)) || list[0];
+    const comp = (pi?.items ?? []).find(sameItem)?.composition;
+
+    return {
+      ...row,
+      lcNumber: row.lcNumber || pick(pi?.lcNo),
+      supplierName: row.supplierName || pick(pi?.supplierName),
+      composition: row.composition
+        || (typeof comp === 'object' && comp !== null ? comp.name || comp.composition : comp) || '',
+    };
+  }), [spinRows, version]);
+}
+
+/* ------------------------- Yarn Stock rows (same API as Stock Status) ------------------------- */
+// Each row has PI, LC, supplier, yarn count, lot and composition
+const YARN_STOCK_URL = '/api/yarn-stock/table';
+const YARN_STOCK_FROM = '2026-11-21'; // same fromDate as the Stock Status page
+
+function useYarnStockRows(reloadKey) {
+  const axiosPrivate = useAxiosPrivate();
+  const axiosRef = useRef(axiosPrivate);
+  axiosRef.current = axiosPrivate;
+  const [rows, setRows] = useState([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    axiosRef.current.get(YARN_STOCK_URL, { params: { fromDate: YARN_STOCK_FROM } })
+      .then((res) => {
+        const list = res?.data?.data;
+        if (cancelled || !Array.isArray(list)) return;
+        setRows(list.map((r) => ({
+          piNo: pick(r.piNo),
+          lcNumber: pick(r.lcNo),
+          supplierName: pick(r.supplierName),
+          yarnCount: pick(r.yarnCount),
+          lot: pick(r.lot),
+          composition: pick(r.composition),
+        })));
+      })
+      .catch((e) => console.error('Failed to load yarn stock rows:', e));
+    return () => { cancelled = true; };
+  }, [reloadKey]);
+
+  return rows;
+}
 
 /* ------------------------- Progressive loading ------------------------- */
 const byDateDesc = (a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
@@ -318,7 +610,7 @@ const FLUSH_EVERY_PAGES = 5; // screen updates once per 5 pages (and for the fir
 
 // Loaded data lives outside the component, so switching views or leaving the page
 // and coming back does not download it again. A browser reload or Refresh clears it.
-const emptyEntry = () => ({ rows: [], spinDone: false, knitDone: false, cursor: null, pages: 0, loaded: 0, total: null });
+const emptyEntry = () => ({ rows: [], spinRows: [], spinDone: false, knitDone: false, cursor: null, pages: 0, loaded: 0, total: null });
 const cache = { recent: emptyEntry(), all: emptyEntry() };
 const isComplete = (e) => e.spinDone && e.knitDone;
 
@@ -330,6 +622,7 @@ function useProgressiveMovements(setData, setSavedData, allHistory) {
 
   const [status, setStatus] = useState(() => ({ loading: !isComplete(cache.recent), error: null, loaded: cache.recent.loaded, total: cache.recent.total }));
   const [attempt, setAttempt] = useState(0);
+  const [spinRows, setSpinRows] = useState(() => cache.recent.spinRows);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -339,13 +632,19 @@ function useProgressiveMovements(setData, setSavedData, allHistory) {
     // Show what is already downloaded for this view
     setData(entry.rows);
     setSavedData(entry.rows);
+    setSpinRows(entry.spinRows);
     setStatus({ loading: !isComplete(entry), error: null, loaded: entry.loaded, total: entry.total });
     if (isComplete(entry)) return undefined; // nothing to fetch
 
     const append = (rows) => {
       if (!rows.length) return;
-      entry.rows = [...entry.rows, ...rows].sort(byDateDesc);
-      const merge = (prev) => [...prev, ...rows].sort(byDateDesc); // keeps unsaved remarks
+      const addNew = (prev) => {
+        const ids = new Set(prev.map((r) => r.id));
+        const fresh = rows.filter((r) => !ids.has(r.id) && ids.add(r.id));
+        return [...prev, ...fresh].sort(byDateDesc);
+      };
+      entry.rows = addNew(entry.rows);
+      const merge = addNew; // keeps unsaved remarks
       setData(merge);
       setSavedData(merge);
     };
@@ -355,6 +654,8 @@ function useProgressiveMovements(setData, setSavedData, allHistory) {
       const res = await fetchData(SPINNING_URL);
       if (signal.aborted) return;
       const rows = flattenSpinning(res?.data ? res.data : res);
+      entry.spinRows = rows;
+      setSpinRows(rows);
       const firstMonth = DT_OPENING_DATE.slice(0, 7);
       append(allHistory ? rows : rows.filter((r) => r.date.slice(0, 7) >= firstMonth));
       entry.spinDone = true;
@@ -378,6 +679,7 @@ function useProgressiveMovements(setData, setSavedData, allHistory) {
           if (signal.aborted) return;
 
           const page = unwrapPage(res);
+          if (pages === 0) console.log('First knitting record from API:', page.items[0]);
           flattenKnitting(page.items).forEach((row) => buffer.push(row));
           pages += 1;
           loaded += page.items.length;
@@ -410,6 +712,7 @@ function useProgressiveMovements(setData, setSavedData, allHistory) {
   const refresh = useCallback(() => {
     cache.recent = emptyEntry();
     cache.all = emptyEntry();
+    piCache.clear();
     setAttempt((n) => n + 1);
   }, []);
   // Saved remarks stay when switching views
@@ -417,7 +720,63 @@ function useProgressiveMovements(setData, setSavedData, allHistory) {
     (allHistory ? cache.all : cache.recent).rows = rows;
   }, [allHistory]);
 
-  return { ...status, retry, refresh, remember };
+  return { ...status, spinRows, retry, refresh, remember };
+}
+
+// Yarn dyeing challans (from the opening month), used by the Daily Transaction tab
+let yarnDyeCache = null;
+
+function useYarnDyeMovements() {
+  const axiosPrivate = useAxiosPrivate();
+  const axiosRef = useRef(axiosPrivate);
+  axiosRef.current = axiosPrivate;
+
+  const [state, setState] = useState(() => ({ rows: yarnDyeCache || [], loading: !yarnDyeCache, error: null }));
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (yarnDyeCache) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    const load = async () => {
+      setState({ rows: [], loading: true, error: null });
+      const rows = [];
+      try {
+        let cursor = null;
+        let done = false;
+        let pages = 0;
+        while (!done && pages < KNITTING_MAX_PAGES) {
+          const params = { limit: KNITTING_PAGE_LIMIT, challanMonths: monthsSinceOpening() };
+          if (cursor !== null) params.cursor = cursor;
+          const res = await axiosRef.current.get(YARN_DYE_URL, { params, signal });
+          if (signal.aborted) return;
+          const page = unwrapPage(res);
+          flattenYarnDye(page.items).forEach((row) => rows.push(row));
+          pages += 1;
+          cursor = page.nextCursor ?? null;
+          done = !page.hasMore || cursor === null;
+        }
+        if (!done) throw new Error('Page limit reached. Some yarn dyeing records were not loaded.');
+        yarnDyeCache = rows;
+        setState({ rows, loading: false, error: null });
+      } catch (e) {
+        if (signal.aborted) return;
+        console.error('Error loading yarn dyeing movement:', e);
+        setState({ rows, loading: false, error: errorText(e) });
+      }
+    };
+
+    load();
+    return () => controller.abort();
+  }, [attempt]);
+
+  const reload = useCallback(() => {
+    yarnDyeCache = null;
+    setAttempt((n) => n + 1);
+  }, []);
+
+  return { ...state, reload };
 }
 
 /* ======================================================================== */
@@ -436,15 +795,17 @@ const DT_MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 
 
 const DT_COLUMNS = [
   { key: 'slNo', label: 'SL NO', width: 70, bg: '#FFD966', color: '#1a73e8' },
-  { key: 'month', label: 'MONTH', width: 140, bg: '#FFD966' },
-  { key: 'dateLabel', label: 'DATE', width: 130, bg: '#FFD966' },
-  { key: 'opening', label: 'OPENING BALANCE QTY', width: 130, bg: '#FFD966', numeric: true },
-  { key: 'received', label: 'YARN RECEIVED QTY', width: 130, bg: '#00B050', numeric: true },
-  { key: 'returnSpin', label: 'YARN RETURN TO SPINNING', width: 130, bg: '#FFD966', numeric: true },
-  { key: 'returnKnit', label: 'RETURN FROM KNITTING FACTORY QTY', width: 150, bg: '#FFD966', numeric: true },
-  { key: 'delivery', label: 'YARN DELIVERY KNITTING QTY', width: 150, bg: '#ED7D31', numeric: true },
-  { key: 'physical', label: 'PHYSICAL YARN QTY', width: 150, bg: '#FFFF00', numeric: true },
-  { key: 'remarks', label: 'REMARKS', width: 240, bg: '#FFD966' },
+  { key: 'month', label: 'MONTH', width: 130, bg: '#FFD966' },
+  { key: 'dateLabel', label: 'DATE', width: 110, bg: '#FFD966' },
+  { key: 'opening', label: 'OPENING BALANCE QTY', width: 120, bg: '#FFD966', numeric: true },
+  { key: 'received', label: 'YARN RECEIVED QTY', width: 120, bg: '#00B050', numeric: true },
+  { key: 'returnSpin', label: 'YARN RETURN TO SPINNING', width: 120, bg: '#FFD966', numeric: true },
+  { key: 'returnKnit', label: 'RETURN FROM KNITTING FACTORY QTY', width: 140, bg: '#FFD966', numeric: true },
+  { key: 'delivery', label: 'YARN DELIVERY KNITTING QTY', width: 130, bg: '#ED7D31', numeric: true },
+  { key: 'ydDelivery', label: 'YARN DELIVERY TO YARN DYED QTY', width: 140, bg: '#ED7D31', numeric: true },
+  { key: 'ydReceived', label: 'RECEIVED FROM YARN DYED FACTORY QTY', width: 150, bg: '#00B050', numeric: true },
+  { key: 'physical', label: 'PHYSICAL YARN QTY', width: 130, bg: '#FFFF00', numeric: true },
+  { key: 'remarks', label: 'REMARKS', width: 200, bg: '#FFD966' },
 ];
 
 const DT_NUMERIC_KEYS = DT_COLUMNS.filter((c) => c.numeric).map((c) => c.key);
@@ -452,7 +813,7 @@ const DT_LABEL_SPAN = 3; // SL NO + MONTH + DATE
 const DT_TABLE_MIN_WIDTH = DT_COLUMNS.reduce((s, c) => s + c.width, 0);
 
 const DT_SUM_ROW_H = 28;
-const DT_HEAD_ROW_H = 58;
+const DT_HEAD_ROW_H = 52;
 const DT_FOOTER_ROW_H = 38;
 
 // space kept below the table: page bottom padding + the "Showing x of y" line
@@ -517,8 +878,11 @@ const monthLabel = (key) => {
 const fmtTotal = (n) =>
   Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-// zero shows as "-" like the sheet
-const fmtQty = (n) => (!n ? '-' : fmtTotal(n));
+// same as the Balance Sheet: zero shows as "0", negative in brackets
+const fmtQty = (n) => {
+  if (!n) return '0';
+  return n < 0 ? `(${fmtTotal(Math.abs(n))})` : fmtTotal(n);
+};
 
 // text of a cell, exactly as displayed (also used by search and header filters)
 const dtCellText = (row, key) => {
@@ -528,12 +892,86 @@ const dtCellText = (row, key) => {
   return String(row[key] ?? '');
 };
 
+/* ----------------------------- Excel type date filter ----------------------------- */
+// "11-Dec-26" or "2026-12-11" -> "2026-12-11"
+const dateKeyOf = (value) => {
+  const m = String(value).match(/^(\d{2})-([A-Za-z]{3})-(\d{2})$/);
+  return m ? `20${m[3]}-${pad2(DT_MONTH_SHORT.indexOf(m[2]) + 1)}-${m[1]}` : String(value);
+};
+
+const monthName = (key) => (key ? monthLabel(key).replace("'", ' 20') : '(Blank)');
+
+const dateMatches = (value, query) => {
+  const key = dateKeyOf(value);
+  const text = key ? `${fmtDay(key)} ${monthName(key)}` : '(blank)';
+  return text.toLowerCase().includes(query.trim().toLowerCase());
+};
+
+// Month list; click a month to open its dates
+function DateTree({ values, selected, onChange }) {
+  const [open, setOpen] = useState(() => new Set());
+
+  const months = new Map();
+  [...values]
+    .sort((a, b) => dateKeyOf(a).localeCompare(dateKeyOf(b)))
+    .forEach((v) => {
+      const month = dateKeyOf(v).slice(0, 7);
+      if (!months.has(month)) months.set(month, []);
+      months.get(month).push(v);
+    });
+
+  const setMany = (list, checked) => {
+    const next = new Set(selected);
+    list.forEach((v) => (checked ? next.add(v) : next.delete(v)));
+    onChange(next);
+  };
+
+  const toggleOpen = (month) => setOpen((prev) => {
+    const next = new Set(prev);
+    if (next.has(month)) next.delete(month); else next.add(month);
+    return next;
+  });
+
+  const row = { display: 'flex', alignItems: 'center', gap: 6, padding: '3px 4px', fontSize: 13, cursor: 'pointer' };
+
+  return [...months].map(([month, days]) => {
+    const count = days.filter((v) => selected.has(v)).length;
+    const isOpen = open.has(month);
+    return (
+      <div key={month}>
+        <div style={row}>
+          <button
+            type="button"
+            onClick={() => toggleOpen(month)}
+            aria-label={isOpen ? 'Close month' : 'Open month'}
+            style={{ width: 16, height: 16, padding: 0, lineHeight: '12px', border: '1px solid #999', borderRadius: 2, background: '#fff', cursor: 'pointer' }}
+          >
+            {isOpen ? '−' : '+'}
+          </button>
+          <input
+            type="checkbox"
+            checked={count === days.length}
+            ref={(el) => { if (el) el.indeterminate = count > 0 && count < days.length; }}
+            onChange={() => setMany(days, count !== days.length)}
+          />
+          <span style={{ fontWeight: 600, flex: 1 }} onClick={() => toggleOpen(month)}>{monthName(month)}</span>
+        </div>
+        {isOpen && days.map((v) => (
+          <label key={v} style={{ ...row, paddingLeft: 44 }}>
+            <input type="checkbox" checked={selected.has(v)} onChange={() => setMany([v], !selected.has(v))} />
+            {v ? fmtDay(dateKeyOf(v)) : '(Blank)'}
+          </label>
+        ))}
+      </div>
+    );
+  });
+}
+
 /* ----------------------------- Filter popover ----------------------------- */
 const POPOVER_W = 224;
 const POPOVER_H = 330;
-const POPOVER_MARGIN = 8;
 
-function DtFilterPopover({ values, activeSet, anchorRect, onApply, onClose }) {
+function DtFilterPopover({ values, activeSet, anchorEl, onApply, onClose, isDate }) {
   const ref = useRef(null);
   const [search, setSearch] = useState('');
   const [draft, setDraft] = useState(() => (activeSet ? new Set(activeSet) : new Set(values)));
@@ -551,19 +989,7 @@ function DtFilterPopover({ values, activeSet, anchorRect, onApply, onClose }) {
     };
   }, [onClose]);
 
-  if (!anchorRect) return null;
-
-  // Clamp inside the viewport on both sides; open upward when there is no room below
-  const left = Math.max(POPOVER_MARGIN, Math.min(anchorRect.left, window.innerWidth - POPOVER_W - POPOVER_MARGIN));
-  const spaceBelow = window.innerHeight - anchorRect.bottom - POPOVER_MARGIN;
-  const spaceAbove = anchorRect.top - POPOVER_MARGIN;
-  const openUp = spaceBelow < POPOVER_H && spaceAbove > spaceBelow;
-  const maxHeight = Math.min(POPOVER_H, openUp ? spaceAbove : spaceBelow);
-  const style = openUp
-    ? { position: 'fixed', left, bottom: window.innerHeight - anchorRect.top + 4, width: POPOVER_W, maxHeight }
-    : { position: 'fixed', left, top: anchorRect.bottom + 4, width: POPOVER_W, maxHeight };
-
-  const visible = values.filter((v) => v.toLowerCase().includes(search.toLowerCase()));
+  const visible = values.filter((v) => (isDate ? dateMatches(v, search) : v.toLowerCase().includes(search.toLowerCase())));
   const allChecked = visible.length > 0 && visible.every((v) => draft.has(v));
 
   const toggleAll = () => {
@@ -574,6 +1000,10 @@ function DtFilterPopover({ values, activeSet, anchorRect, onApply, onClose }) {
       return next;
     });
   };
+
+  useLayoutEffect(() => {
+    positionUnder(anchorEl, ref.current);
+  });
 
   const toggleOne = (v) => {
     setDraft((prev) => {
@@ -587,7 +1017,7 @@ function DtFilterPopover({ values, activeSet, anchorRect, onApply, onClose }) {
     <div
       ref={ref}
       onMouseDown={(e) => e.stopPropagation()}
-      style={{ ...style, zIndex: 99999, background: '#fff', border: '1px solid #999', borderRadius: 4, boxShadow: '0 4px 16px rgba(0,0,0,0.2)', padding: 10, display: 'flex', flexDirection: 'column', fontSize: 12, color: '#222', fontWeight: 400, textTransform: 'none' }}
+      style={{ position: 'fixed', left: 0, top: 0, visibility: 'hidden', width: POPOVER_W, maxHeight: POPOVER_H, zIndex: 99999, background: '#fff', border: '1px solid #999', borderRadius: 4, boxShadow: '0 4px 16px rgba(0,0,0,0.2)', padding: 10, display: 'flex', flexDirection: 'column', fontSize: 12, color: '#222', fontWeight: 400, textTransform: 'none' }}
     >
       <input
         autoFocus
@@ -605,7 +1035,7 @@ function DtFilterPopover({ values, activeSet, anchorRect, onApply, onClose }) {
               <input type="checkbox" checked={allChecked} onChange={toggleAll} />
               (Select All)
             </label>
-            {visible.map((v) => (
+            {isDate ? <DateTree values={visible} selected={draft} onChange={setDraft} /> : visible.map((v) => (
               <label key={v} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: 4, cursor: 'pointer' }}>
                 <input type="checkbox" checked={draft.has(v)} onChange={() => toggleOne(v)} />
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v === '' ? '(Blank)' : v}</span>
@@ -629,11 +1059,19 @@ const DtFilterIcon = ({ active }) => (
   </svg>
 );
 
+// Daily Transaction remarks stay when switching between the tabs
+const dtRemarksStore = { draft: {}, saved: {} };
+
 /* ----------------------------- Daily Transaction component ----------------------------- */
 // `movements` = the merged spinning + knitting rows the page already loaded
-const DailyTransactionTab = ({ movements, loading, loadError }) => {
-  const [remarksMap, setRemarksMap] = useState({});
-  const [savedRemarks, setSavedRemarks] = useState({});
+// `yarnDyeRows` = yarn dyeing delivery / received rows
+const DailyTransactionTab = ({ movements, yarnDyeRows, loading, loadError }) => {
+  const [remarksMap, setRemarksMap] = useState(() => dtRemarksStore.draft);
+  const [savedRemarks, setSavedRemarks] = useState(() => dtRemarksStore.saved);
+  useEffect(() => {
+    dtRemarksStore.draft = remarksMap;
+    dtRemarksStore.saved = savedRemarks;
+  }, [remarksMap, savedRemarks]);
   const [editingDate, setEditingDate] = useState(null);
   const [editingOriginal, setEditingOriginal] = useState('');
   const remarksInputRef = useRef(null);
@@ -645,20 +1083,20 @@ const DailyTransactionTab = ({ movements, loading, loadError }) => {
   const [excelFilters, setExcelFilters] = useState({});
   const [openFilterCol, setOpenFilterCol] = useState(null);
   const [openValues, setOpenValues] = useState([]); // filter list frozen while the popover is open
-  const [anchorRect, setAnchorRect] = useState(null);
+  const [anchorEl, setAnchorEl] = useState(null);
 
   // The table box takes all the screen height that is left below the filter bars
   const wrapperRef = useRef(null);
-  const [tableHeight, setTableHeight] = useState(480);
+  const tableHeight = useFitHeight(wrapperRef, DT_BOTTOM_GAP);
 
-  const closeFilter = () => { setOpenFilterCol(null); setAnchorRect(null); };
+  const closeFilter = useCallback(() => { setOpenFilterCol(null); setAnchorEl(null); }, []);
 
   /* Date-wise rows with running balance. Balances are calculated on ALL dates,
      so filtering never changes them. Only dates from the opening date onward are used. */
   const allRows = useMemo(() => {
     const map = new Map();
     const bucket = (date) => {
-      if (!map.has(date)) map.set(date, { date, received: 0, returnSpin: 0, returnKnit: 0, delivery: 0 });
+      if (!map.has(date)) map.set(date, { date, received: 0, returnSpin: 0, returnKnit: 0, delivery: 0, ydDelivery: 0, ydReceived: 0 });
       return map.get(date);
     };
 
@@ -670,13 +1108,19 @@ const DailyTransactionTab = ({ movements, loading, loadError }) => {
       b.returnKnit += Number(m.returnReceivedQty) || 0;
       b.delivery += Number(m.yarnDeliveryQty) || 0;
     });
+    yarnDyeRows.forEach((m) => {
+      if (!m.date || m.date < DT_OPENING_DATE) return;
+      const b = bucket(m.date);
+      b.ydDelivery += Number(m.ydDeliveryQty) || 0;
+      b.ydReceived += Number(m.ydReceivedQty) || 0;
+    });
     bucket(DT_OPENING_DATE); // the opening row always exists
 
     const sorted = Array.from(map.values()).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 
     let running = DT_OPENING_BALANCE;
     return sorted.map((r, i) => {
-      const physical = running + r.received - r.returnSpin + r.returnKnit - r.delivery;
+      const physical = running + r.received - r.returnSpin + r.returnKnit - r.delivery - r.ydDelivery + r.ydReceived;
       running = physical;
       return {
         ...r,
@@ -688,7 +1132,7 @@ const DailyTransactionTab = ({ movements, loading, loadError }) => {
         remarks: remarksMap[r.date] || '',
       };
     });
-  }, [movements, remarksMap]);
+  }, [movements, yarnDyeRows, remarksMap]);
 
   const quickRange = useMemo(() => getQuickRange(quickFilter, customFrom, customTo), [quickFilter, customFrom, customTo]);
   const quickActive = quickFilter !== 'all' && (quickRange.from !== '' || quickRange.to !== '');
@@ -802,24 +1246,6 @@ const DailyTransactionTab = ({ movements, loading, loadError }) => {
     if (editingDate !== null && remarksInputRef.current) remarksInputRef.current.focus();
   }, [editingDate]);
 
-  /* Make the table box reach the bottom of the screen (re-measured after every render and on resize) */
-  const measureTable = useCallback(() => {
-    const el = wrapperRef.current;
-    if (!el) return;
-    const top = el.getBoundingClientRect().top;
-    const h = Math.max(260, Math.floor(window.innerHeight - top - DT_BOTTOM_GAP));
-    setTableHeight((prev) => (Math.abs(prev - h) > 1 ? h : prev));
-  }, []);
-
-  useLayoutEffect(() => {
-    measureTable();
-  });
-
-  useEffect(() => {
-    window.addEventListener('resize', measureTable);
-    return () => window.removeEventListener('resize', measureTable);
-  }, [measureTable]);
-
   const S = {
     panel: { background: '#fff', border: '1px solid #d0d0d0', borderRadius: 6, padding: '8px 12px', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
     quickLabel: { fontSize: 12, fontWeight: 700, color: '#666', textTransform: 'uppercase', letterSpacing: 0.5, marginRight: 4 },
@@ -831,19 +1257,19 @@ const DailyTransactionTab = ({ movements, loading, loadError }) => {
     btnSave: { background: '#1a73e8', color: '#fff', border: 'none', padding: '6px 16px', borderRadius: 4, cursor: 'pointer', fontWeight: 600, fontSize: 13 },
     btnDiscard: { background: '#fff', color: '#c0392b', border: '1px solid #e0b4b4', padding: '6px 16px', borderRadius: 4, cursor: 'pointer', fontWeight: 600, fontSize: 13 },
     // Table box: full width, height = rest of the screen
-    wrapper: { height: tableHeight, overflow: 'auto', background: '#fff', border: '1px solid #000', position: 'relative' },
-    table: { width: '100%', minWidth: DT_TABLE_MIN_WIDTH, tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0 },
-    sumLabel: (top) => ({ position: 'sticky', top, zIndex: 4, height: DT_SUM_ROW_H, background: '#F4B183', color: '#7030A0', fontWeight: 700, fontSize: 12, textAlign: 'right', padding: '0 8px', borderRight: '1px solid #fff', borderBottom: '1px solid #fff', whiteSpace: 'nowrap' }),
-    sumCell: (top) => ({ position: 'sticky', top, zIndex: 4, height: DT_SUM_ROW_H, background: '#F4B183', color: '#7030A0', fontWeight: 700, fontSize: 12, textAlign: 'center', padding: '0 4px', borderRight: '1px solid #fff', borderBottom: '1px solid #fff', whiteSpace: 'nowrap' }),
-    sumBlank: (top) => ({ position: 'sticky', top, zIndex: 4, height: DT_SUM_ROW_H, background: '#fff', borderBottom: '1px solid #fff' }),
-    th: (bg, color) => ({ position: 'sticky', top: DT_SUM_ROW_H * 2, zIndex: 3, height: DT_HEAD_ROW_H, background: bg, color: color || '#000', fontWeight: 700, fontSize: 12, textAlign: 'center', padding: '4px 4px', border: '1px solid #000', userSelect: 'none' }),
-    thInner: { display: 'flex', alignItems: 'flex-end', justifyContent: 'center', gap: 2, height: '100%' },
-    filterBtn: (active) => ({ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '2px 4px', borderRadius: 3, background: active ? '#e8f0fe' : '#fff', border: '1px solid #999', cursor: 'pointer', flexShrink: 0 }),
-    td: { padding: '10px 6px', fontSize: 13, textAlign: 'center', color: '#000', fontWeight: 600, background: '#fff', border: '1px solid #000', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
-    tdNum: { textAlign: 'right', paddingRight: 10, fontVariantNumeric: 'tabular-nums' },
-    tdRemarks: { padding: 0, background: '#fff', border: '1px solid #000', cursor: 'text', textAlign: 'left' },
-    footLabel: { position: 'sticky', bottom: 0, zIndex: 4, height: DT_FOOTER_ROW_H, background: '#F4B183', color: '#7030A0', fontWeight: 700, fontSize: 12, textAlign: 'right', padding: '0 10px', borderTop: '2px solid #000', borderRight: '1px solid #fff' },
-    footCell: { position: 'sticky', bottom: 0, zIndex: 4, height: DT_FOOTER_ROW_H, background: '#F4B183', color: '#7030A0', fontWeight: 700, fontSize: 12, textAlign: 'right', padding: '0 10px', borderTop: '2px solid #000', borderRight: '1px solid #fff', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
+    wrapper: { height: tableHeight, overflow: 'auto', background: '#fff', border: LINE, borderRadius: 6, position: 'relative' },
+    table: { width: '100%', minWidth: DT_TABLE_MIN_WIDTH, tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, fontVariantNumeric: 'tabular-nums' },
+    sumLabel: (top) => ({ position: 'sticky', top, zIndex: 4, height: DT_SUM_ROW_H, background: THEME.head, color: THEME.text, fontWeight: 700, fontSize: 12, textAlign: 'right', padding: '0 8px', borderRight: LINE, borderBottom: LINE, whiteSpace: 'nowrap' }),
+    sumCell: (top) => ({ position: 'sticky', top, zIndex: 4, height: DT_SUM_ROW_H, background: THEME.head, color: THEME.text, fontWeight: 700, fontSize: 13, textAlign: 'right', padding: '0 8px', borderRight: LINE, borderBottom: LINE, whiteSpace: 'nowrap' }),
+    sumBlank: (top) => ({ position: 'sticky', top, zIndex: 4, height: DT_SUM_ROW_H, background: THEME.head, borderRight: LINE, borderBottom: LINE }),
+    th: { position: 'sticky', top: DT_SUM_ROW_H * 2, zIndex: 3, height: DT_HEAD_ROW_H, background: THEME.head, color: THEME.text, fontWeight: 600, fontSize: 12, textTransform: 'uppercase', padding: '4px 4px', borderRight: LINE, borderBottom: LINE, userSelect: 'none' },
+    thInner: (numeric) => ({ display: 'flex', alignItems: 'center', justifyContent: numeric ? 'flex-end' : 'center', gap: 4, height: '100%' }),
+    filterBtn: (active) => ({ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '2px 3px', borderRadius: 3, background: active ? '#fbbf24' : '#fff', border: 'none', cursor: 'pointer', flexShrink: 0 }),
+    td: { padding: '8px', fontSize: 13, textAlign: 'center', color: THEME.text, background: THEME.cell, fontWeight: 500, borderRight: LINE, borderBottom: LINE, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+    tdNum: { textAlign: 'right' },
+    tdRemarks: { padding: 0, borderRight: LINE, borderBottom: LINE, cursor: 'text', textAlign: 'left' },
+    footLabel: { position: 'sticky', bottom: 0, zIndex: 4, height: DT_FOOTER_ROW_H, background: THEME.head, color: THEME.text, fontWeight: 700, fontSize: 12, textAlign: 'center', padding: '0 8px', borderTop: LINE, borderRight: LINE },
+    footCell: { position: 'sticky', bottom: 0, zIndex: 4, height: DT_FOOTER_ROW_H, background: THEME.head, color: THEME.text, fontWeight: 700, fontSize: 13, textAlign: 'right', padding: '0 8px', borderTop: LINE, borderRight: LINE, whiteSpace: 'nowrap' },
   };
 
   return (
@@ -933,9 +1359,9 @@ const DailyTransactionTab = ({ movements, loading, loadError }) => {
               {DT_COLUMNS.map((col) => {
                 const hasFilter = !!excelFilters[col.key];
                 return (
-                  <th key={col.key} style={S.th(col.bg, col.color)}>
-                    <div style={S.thInner}>
-                      <span style={{ whiteSpace: 'normal', lineHeight: 1.25, alignSelf: 'center' }}>{col.label}</span>
+                  <th key={col.key} style={S.th}>
+                    <div style={S.thInner(col.numeric)}>
+                      <span style={{ whiteSpace: 'normal', lineHeight: 1.25, textAlign: col.numeric ? 'right' : 'center' }}>{col.label}</span>
                       <button
                         type="button"
                         style={S.filterBtn(hasFilter)}
@@ -943,7 +1369,7 @@ const DailyTransactionTab = ({ movements, loading, loadError }) => {
                         onClick={(e) => {
                           e.stopPropagation();
                           if (openFilterCol === col.key) { closeFilter(); return; }
-                          setAnchorRect(e.currentTarget.getBoundingClientRect());
+                          setAnchorEl(e.currentTarget.closest('th'));
                           setOpenValues(uniqueValues[col.key]);
                           setOpenFilterCol(col.key);
                         }}
@@ -985,17 +1411,19 @@ const DailyTransactionTab = ({ movements, loading, loadError }) => {
                               onChange={(e) => updateRemarks(row.date, e.target.value)}
                               onBlur={commitEdit}
                               onKeyDown={(e) => handleRemarksKey(e, row.date)}
-                              style={{ width: '100%', height: '100%', padding: '10px 8px', fontSize: 13, border: 'none', outline: 'none', background: '#eff6ff', boxSizing: 'border-box' }}
+                              style={{ width: '100%', height: '100%', padding: '8px', fontSize: 13, border: 'none', outline: 'none', background: '#eff6ff', boxSizing: 'border-box' }}
                             />
                           ) : (
-                            <span style={{ display: 'block', padding: '10px 8px', minHeight: 20, fontSize: 13, fontWeight: 600 }}>{row.remarks}</span>
+                            <span style={{ display: 'block', padding: '8px', minHeight: 16, fontSize: 13 }}>{row.remarks}</span>
                           )}
                         </td>
                       );
                     }
+                    const text = dtCellText(row, col.key);
+                    const tone = !col.numeric ? {} : text === '0' ? { color: '#cbd5e1' } : text.startsWith('(') ? { color: '#e11d48' } : {};
                     return (
-                      <td key={col.key} style={{ ...S.td, ...(col.numeric ? S.tdNum : {}) }}>
-                        {dtCellText(row, col.key)}
+                      <td key={col.key} style={{ ...S.td, ...(col.numeric ? S.tdNum : {}), ...tone }}>
+                        {text}
                       </td>
                     );
                   })}
@@ -1007,7 +1435,7 @@ const DailyTransactionTab = ({ movements, loading, loadError }) => {
           <tfoot>
             <tr>
               <td colSpan={DT_LABEL_SPAN} style={S.footLabel}>
-                {hasActiveFilter ? 'TOTAL (FILTERED) >>' : 'TOTAL >>'}
+                {hasActiveFilter ? 'SUBTOTAL (FILTERED)' : 'SUBTOTAL'}
               </td>
               {DT_COLUMNS.slice(DT_LABEL_SPAN).map((c) => (
                 <td key={c.key} style={S.footCell}>
@@ -1026,13 +1454,183 @@ const DailyTransactionTab = ({ movements, loading, loadError }) => {
       {openFilterCol && (
         <DtFilterPopover
           key={openFilterCol}
+          isDate={openFilterCol === 'dateLabel'}
           values={openValues}
           activeSet={excelFilters[openFilterCol]}
-          anchorRect={anchorRect}
+          anchorEl={anchorEl}
           onApply={(set) => applyFilter(openFilterCol, set)}
           onClose={closeFilter}
         />
       )}
+    </>
+  );
+};
+
+/* ======================================================================== */
+/* =====  SUMMARY TABS: fabric composition / challan / lot-PI-LC wise  ==== */
+/* ======================================================================== */
+
+const textCol = (key, label, width) => ({ key, label, width });
+const YARN_COLS = [
+  textCol('composition', 'YARN COMPOSITION', 170),
+  textCol('yarnCount', 'YARN COUNT', 100),
+  textCol('lot', 'LOT', 90),
+  textCol('piNo', 'PI NO', 110),
+  textCol('lcNumber', 'LC NUMBER', 130),
+  textCol('supplierName', 'SUPPLIER NAME', 170),
+];
+const QTY_COLS = [
+  { key: 'yarnDeliveryQty', label: 'DELIVERY QTY', width: 120, numeric: true },
+  { key: 'returnReceivedQty', label: 'RETURN QTY', width: 110, numeric: true },
+  { key: 'netQty', label: 'NET QTY', width: 110, numeric: true },
+];
+
+const SUMMARY_VIEWS = {
+  fabric: {
+    tab: 'Fabric Composition Wise',
+    file: 'Yarn_Fabric_Composition_Wise',
+    columns: [textCol('fabricComposition', 'FABRIC COMPOSITION', 200), ...YARN_COLS, ...QTY_COLS],
+  },
+  challan: {
+    tab: 'Challan Wise',
+    file: 'Yarn_Challan_Wise',
+    columns: [
+      { key: 'date', label: 'DATE', width: 100, date: true },
+      textCol('challanNo', 'CHALLAN NO.', 110),
+      textCol('jobNumber', 'JOB NUMBER', 110),
+      textCol('to', 'TO', 100),
+      textCol('fabricComposition', 'FABRIC COMPOSITION', 180),
+      ...YARN_COLS,
+      ...QTY_COLS,
+    ],
+  },
+  lot: {
+    tab: 'Lot / PI / LC Wise',
+    file: 'Yarn_Lot_PI_LC_Wise',
+    columns: [...YARN_COLS, ...QTY_COLS],
+  },
+};
+
+// One row per unique combination of the text columns, quantities added together
+const groupRows = (rows, columns) => {
+  const keys = columns.filter((c) => !c.numeric).map((c) => c.key);
+  const map = new Map();
+  rows.forEach((r) => {
+    const id = keys.map((k) => norm(r[k])).join('|');
+    let g = map.get(id);
+    if (!g) {
+      g = { id, yarnDeliveryQty: 0, returnReceivedQty: 0, netQty: 0 };
+      keys.forEach((k) => { g[k] = r[k] || ''; });
+      map.set(id, g);
+    }
+    g.yarnDeliveryQty += Number(r.yarnDeliveryQty) || 0;
+    g.returnReceivedQty += Number(r.returnReceivedQty) || 0;
+    g.netQty = g.yarnDeliveryQty - g.returnReceivedQty;
+  });
+  const compare = new Intl.Collator(undefined, { numeric: true }).compare;
+  return [...map.values()].sort((a, b) => {
+    // newest first on the challan view, A-Z on the others
+    if (keys[0] === 'date' && a.date !== b.date) return a.date < b.date ? 1 : -1;
+    for (const k of keys) {
+      const d = compare(a[k], b[k]);
+      if (d) return d;
+    }
+    return 0;
+  });
+};
+
+const SummaryTab = ({ view, rows, loading, loadError }) => {
+  const { tab, file, columns } = SUMMARY_VIEWS[view];
+  const [search, setSearch] = useState('');
+  const [month, setMonth] = useState('');
+  const [limit, setLimit] = useState(200);
+  const wrapRef = useRef(null);
+  const height = useFitHeight(wrapRef, 36);
+
+  const months = useMemo(() => [...new Set(rows.map((r) => r.date.slice(0, 7)).filter(Boolean))].sort(), [rows]);
+  const grouped = useMemo(() => {
+    const inMonth = month ? rows.filter((r) => r.date.startsWith(month)) : rows;
+    return groupRows(inMonth, columns);
+  }, [rows, columns, month]);
+  const shown = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return grouped;
+    return grouped.filter((g) => columns.some((c) => !c.numeric && String(g[c.key]).toLowerCase().includes(q)));
+  }, [grouped, columns, search]);
+  const totals = useMemo(() => {
+    const t = {};
+    QTY_COLS.forEach((c) => { t[c.key] = shown.reduce((s, r) => s + r[c.key], 0); });
+    return t;
+  }, [shown]);
+
+  const handleExport = () => exportExcel({
+    fileName: file,
+    sheetName: tab.replace(/\//g, '-'),
+    title: `YARN DELIVERY - ${tab.toUpperCase()}`,
+    info: [
+      `Generated: ${new Date().toLocaleString('en-GB')}`,
+      month && `Month: ${month}`,
+      search.trim() && `Search: ${search.trim()}`,
+      loadError && 'WARNING: data is incomplete (loading failed)',
+    ].filter(Boolean).join('   |   '),
+    totalLabel: 'TOTAL',
+    columns,
+    rows: shown,
+  });
+
+  const cell = { padding: '6px 8px', fontSize: 13, textAlign: 'center', borderRight: LINE, borderBottom: LINE, color: THEME.text };
+  const head = { ...cell, position: 'sticky', top: 0, zIndex: 3, background: THEME.head, fontWeight: 700 };
+  const foot = { ...cell, position: 'sticky', bottom: 0, zIndex: 3, background: THEME.head, fontWeight: 700, borderTop: LINE };
+  const control = { padding: '7px 10px', border: '1px solid #d0d0d0', borderRadius: 4, fontSize: 13, background: '#fff' };
+
+  return (
+    <>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+        <input style={{ ...control, flex: 1, maxWidth: 400 }} placeholder="Search composition, lot, PI, LC, challan..." value={search} onChange={(e) => setSearch(e.target.value)} />
+        <select style={control} value={month} onChange={(e) => setMonth(e.target.value)}>
+          <option value="">All Months</option>
+          {months.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+        <ExportButton onExport={handleExport} disabled={loading || !shown.length} />
+      </div>
+
+      <div ref={wrapRef} style={{ height, overflow: 'auto', background: '#fff', border: LINE, borderRadius: 6 }}>
+        <table style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0 }}>
+          <thead>
+            <tr>{columns.map((c) => <th key={c.key} style={{ ...head, minWidth: c.width }}>{c.label}</th>)}</tr>
+          </thead>
+          <tbody>
+            {shown.length === 0 && (
+              <tr><td colSpan={columns.length} style={{ ...cell, padding: 40, color: '#888' }}>{loading ? 'Still loading...' : 'No records found.'}</td></tr>
+            )}
+            {shown.slice(0, limit).map((r) => (
+              <tr key={r.id}>
+                {columns.map((c) => (
+                  <td key={c.key} style={{ ...cell, textAlign: c.numeric ? 'right' : 'center' }}>
+                    {c.numeric ? fmtTotal(r[c.key]) : (c.date ? fmtDay(r[c.key]) : r[c.key] || '-')}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+          {shown.length > 0 && (
+            <tfoot>
+              <tr>
+                {columns.map((c, i) => (
+                  <td key={c.key} style={{ ...foot, textAlign: c.numeric ? 'right' : 'center' }}>
+                    {c.numeric ? fmtTotal(totals[c.key]) : (i === 0 ? 'TOTAL' : '')}
+                  </td>
+                ))}
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+
+      <div style={{ marginTop: 4, fontSize: 12, color: '#666', textAlign: 'right', fontWeight: 600 }}>
+        {shown.length > limit && <button type="button" style={{ ...control, marginRight: 10, cursor: 'pointer' }} onClick={() => setLimit((n) => n + 200)}>Show more</button>}
+        Showing {Math.min(limit, shown.length)} of {shown.length} rows
+      </div>
     </>
   );
 };
@@ -1071,9 +1669,9 @@ const YarnMovementReport = () => {
   const [savedData, setSavedData] = useState(() => cache.recent.rows);
   const [isDirty, setIsDirty] = useState(false);
   const [allHistory, setAllHistory] = useState(false);
-  const { loading, error: loadError, loaded, total, retry, refresh, remember } = useProgressiveMovements(setData, setSavedData, allHistory);
+  const { loading, error: loadError, loaded, total, spinRows, retry, refresh, remember } = useProgressiveMovements(setData, setSavedData, allHistory);
+  const yarnDye = useYarnDyeMovements();
 
-  const [wrapText, setWrapText] = useState(true);
   const [monthFilter, setMonthFilter] = useState('');
   const [globalSearch, setGlobalSearch] = useState('');
   const [excelFilters, setExcelFilters] = useState({});
@@ -1081,11 +1679,12 @@ const YarnMovementReport = () => {
   const [filterOptions, setFilterOptions] = useState([]); // filter list frozen while the dropdown is open
   const [filterSearchText, setFilterSearchText] = useState('');
   const [tempFilterSelection, setTempFilterSelection] = useState(null);
-  const [dropdownCoords, setDropdownCoords] = useState({ x: 0, y: 0 });
+  const filterAnchorRef = useRef(null);
 
   // Scroll loading: how many rows are rendered right now
   const [visibleCount, setVisibleCount] = useState(INITIAL_ROWS);
   const tableWrapRef = useRef(null);
+  const tableHeight = useFitHeight(tableWrapRef, 36);
 
   // Remarks inline editing
   const [editingRemarksId, setEditingRemarksId] = useState(null);
@@ -1099,13 +1698,23 @@ const YarnMovementReport = () => {
     return () => clearTimeout(t);
   }, [globalSearch]);
 
+  // Movement table: knitting delivery / return rows with yarn details from spinning.
+  // Spinning rows stay in `data` for the Daily Transaction tab and the summary.
+  const spinDetails = useSpinningWithPiData(spinRows);
+  const [stockKey, setStockKey] = useState(0);
+  const stockRows = useYarnStockRows(stockKey);
+  const movementRows = useMemo(
+    () => fillFromSpinning(data.filter((r) => !String(r.id).startsWith('spin-')), [...spinDetails, ...stockRows]),
+    [data, spinDetails, stockRows],
+  );
+
   // Built only for the column being opened, not for all columns on every update
   const getColumnValues = (key) =>
-    [...new Set(data.map(d => cellText(d, key)))]
+    [...new Set(movementRows.map(d => cellText(d, key)))]
       .sort(new Intl.Collator(undefined, { numeric: true }).compare);
 
   const filteredData = useMemo(() => {
-    return data.filter(row => {
+    return movementRows.filter(row => {
       if (monthFilter) {
         const rowMonth = row.date.substring(0, 7);
         if (rowMonth !== monthFilter) return false;
@@ -1124,7 +1733,7 @@ const YarnMovementReport = () => {
       }
       return true;
     });
-  }, [data, monthFilter, search, excelFilters]);
+  }, [movementRows, monthFilter, search, excelFilters]);
 
   // Only this slice is rendered; more rows are added while scrolling
   const visibleRows = useMemo(() => filteredData.slice(0, visibleCount), [filteredData, visibleCount]);
@@ -1144,15 +1753,15 @@ const YarnMovementReport = () => {
   const grandTotals = useMemo(() => calcTotals(data), [data]);
 
   const monthOptions = useMemo(() => {
-    return [...new Set(data.map(d => d.date.substring(0, 7)).filter(Boolean))].sort();
-  }, [data]);
+    return [...new Set(movementRows.map(d => d.date.substring(0, 7)).filter(Boolean))].sort();
+  }, [movementRows]);
 
   // Exports every filtered row, not only the rows rendered so far
   const handleExport = () => {
     const filtered = COLUMNS.filter((c) => excelFilters[c.key]).map((c) => c.label);
     const info = [
       `Generated: ${new Date().toLocaleString('en-GB')}`,
-      `Records: ${filteredData.length} of ${data.length}`,
+      `Records: ${filteredData.length} of ${movementRows.length}`,
       allHistory ? 'All history' : `From ${monthLabel(DT_OPENING_DATE)} onward`,
       monthFilter && `Month: ${monthFilter}`,
       search.trim() && `Search: ${search.trim()}`,
@@ -1167,7 +1776,7 @@ const YarnMovementReport = () => {
       title: 'YARN MOVEMENT REPORT',
       info,
       totalLabel: 'SUB-TOTAL',
-      cards: SUMMARY_CARDS.map((s) => ({ label: s.label, value: filteredTotals[s.key] || 0, color: s.color })),
+      cards: SUMMARY_CARDS.filter((s) => COLUMNS.some((c) => c.key === s.key)).map((s) => ({ label: s.label, value: filteredTotals[s.key] || 0, color: s.color })),
       columns: COLUMNS.map((c) => ({
         ...c,
         numeric: c.type === 'numeric',
@@ -1196,36 +1805,13 @@ const YarnMovementReport = () => {
   // if the rendered rows do not fill the box yet (tall screens), keep adding rows
   useEffect(() => {
     loadMoreIfNeeded();
-  }, [visibleCount, loadMoreIfNeeded, activeTab]);
-
-  const FILTER_DROPDOWN_WIDTH = 220;
-  const FILTER_DROPDOWN_MAX_HEIGHT = 350;
+  }, [visibleCount, loadMoreIfNeeded, activeTab, tableHeight]);
 
   const openExcelFilter = (colKey, e) => {
     e.preventDefault();
     e.stopPropagation();
 
-    const rect = e.currentTarget.getBoundingClientRect();
-
-    // Clamp horizontally so the dropdown never runs off the right edge of the
-    // viewport (this is what was pushing it "to the other side" on right-most columns).
-    let x = rect.left;
-    if (x + FILTER_DROPDOWN_WIDTH > window.innerWidth) {
-      x = window.innerWidth - FILTER_DROPDOWN_WIDTH - 8;
-    }
-    if (x < 8) x = 8;
-
-    // Flip above the button if there isn't enough room below.
-    const spaceBelow = window.innerHeight - rect.bottom;
-    let y;
-    if (spaceBelow < FILTER_DROPDOWN_MAX_HEIGHT && rect.top > FILTER_DROPDOWN_MAX_HEIGHT) {
-      y = rect.top - FILTER_DROPDOWN_MAX_HEIGHT - 5;
-      if (y < 8) y = 8;
-    } else {
-      y = rect.bottom + 5;
-    }
-
-    setDropdownCoords({ x, y });
+    filterAnchorRef.current = e.currentTarget.closest('th');
 
     const values = getColumnValues(colKey);
     const current = excelFilters[colKey] || new Set(values);
@@ -1329,12 +1915,12 @@ const YarnMovementReport = () => {
 
   const styles = {
     // Daily Transaction uses a tighter page padding so the table gets the full width
-    container: { fontFamily: "'Segoe UI', Tahoma, sans-serif", padding: activeTab === 'dailyTransaction' ? '12px' : '24px', background: '#f5f7fa', minHeight: '100vh', boxSizing: 'border-box' },
-    title: { fontSize: '26px', fontWeight: 700, color: '#000', marginBottom: activeTab === 'dailyTransaction' ? '8px' : '20px' },
+    container: { fontFamily: "'Segoe UI', Tahoma, sans-serif", padding: '10px 12px', background: '#f5f7fa', boxSizing: 'border-box' },
+    title: { fontSize: '18px', fontWeight: 700, color: '#000', margin: '0 0 6px' },
     // Tabs (new)
-    tabBar: { display: 'flex', alignItems: 'flex-end', gap: '4px', marginBottom: activeTab === 'dailyTransaction' ? '8px' : '16px', borderBottom: '1px solid #d0d0d0' },
+    tabBar: { display: 'flex', alignItems: 'flex-end', gap: '4px', marginBottom: '6px', borderBottom: '1px solid #d0d0d0' },
     tab: (active) => ({
-      padding: '9px 18px', fontSize: '13px', fontWeight: 700, cursor: 'pointer',
+      padding: '5px 14px', fontSize: '12px', fontWeight: 700, cursor: 'pointer',
       borderRadius: '6px 6px 0 0', border: '1px solid', borderBottom: 'none',
       borderColor: active ? '#d0d0d0' : 'transparent',
       background: active ? '#fff' : '#eceff3',
@@ -1342,38 +1928,27 @@ const YarnMovementReport = () => {
       marginBottom: active ? '-1px' : 0,
     }),
     statusBar: (isError) => ({ padding: '8px 12px', marginBottom: '8px', borderRadius: '6px', fontSize: '13px', fontWeight: 600, background: isError ? '#fef2f2' : '#e8f0fe', color: isError ? '#991b1b' : '#1a73e8' }),
-    summarySection: { marginBottom: '20px' },
-    summaryTitle: { fontSize: '16px', fontWeight: 700, color: '#000', borderLeft: '4px solid #1a73e8', paddingLeft: '10px', marginBottom: '14px' },
-    summaryGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '14px' },
-    summaryCard: (color) => ({
-      background: '#fff',
-      borderRadius: '6px',
-      padding: '18px 22px',
-      border: '1px solid #d0d0d0',
-      borderLeft: `5px solid ${color}`,
-    }),
-    summaryLabel: { fontSize: '11px', color: '#666', textTransform: 'uppercase', letterSpacing: '0.5px', marginBottom: '6px', fontWeight: 700 },
-    summaryValue: { fontSize: '26px', fontWeight: 700, color: '#000' },
-    toolbar: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px', background: '#fff', padding: '12px 16px', borderRadius: '6px', border: '1px solid #d0d0d0' },
+    topLine: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 6 },
+    summaryRow: { display: 'flex', flexWrap: 'wrap', gap: 6 },
+    summaryCard: (color) => ({ display: 'flex', alignItems: 'center', gap: 8, background: '#fff', borderRadius: 4, padding: '3px 10px', border: '1px solid #d0d0d0', borderLeft: `3px solid ${color}` }),
+    summaryLabel: { fontSize: 12, color: '#666', fontWeight: 700 },
+    summaryValue: { fontSize: 16, fontWeight: 700, color: '#000' },
+    toolbar: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', flexWrap: 'wrap', gap: '8px', background: '#fff', padding: '5px 8px', borderRadius: '6px', border: '1px solid #d0d0d0' },
     toolbarLeft: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', flex: 1 },
     toolbarRight: { display: 'flex', alignItems: 'center', gap: '10px' },
     searchBox: { display: 'flex', alignItems: 'center', background: '#fff', borderRadius: '4px', border: '1px solid #d0d0d0', padding: '6px 12px', flex: 1, maxWidth: '400px' },
     searchInput: { border: 'none', background: 'transparent', outline: 'none', fontSize: '13px', flex: 1, padding: '4px' },
-    searchBtn: { background: '#1a73e8', color: '#fff', border: 'none', padding: '8px 18px', borderRadius: '4px', cursor: 'pointer', fontWeight: 600, fontSize: '13px' },
+    searchBtn: { background: '#1a73e8', color: '#fff', border: 'none', padding: '5px 12px', borderRadius: '4px', cursor: 'pointer', fontWeight: 600, fontSize: '13px' },
     clearBtn: { background: '#fff', color: '#555', border: '1px solid #d0d0d0', padding: '8px 16px', borderRadius: '4px', cursor: 'pointer', fontWeight: 600, fontSize: '13px' },
     saveBtn: { background: '#1a73e8', color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '4px', cursor: 'pointer', fontWeight: 600, fontSize: '13px' },
     discardBtn: { background: '#fff', color: '#c0392b', border: '1px solid #e0b4b4', padding: '8px 16px', borderRadius: '4px', cursor: 'pointer', fontWeight: 600, fontSize: '13px' },
-    wrapBtn: (active) => ({
-      padding: '8px 16px', borderRadius: '4px', border: '1px solid #d0d0d0', cursor: 'pointer', fontWeight: 600, fontSize: '13px',
-      background: active ? '#e8f5e9' : '#fff', color: active ? '#2e7d32' : '#555',
-    }),
     monthSelect: { padding: '8px 12px', borderRadius: '4px', border: '1px solid #d0d0d0', fontSize: '13px', outline: 'none', background: '#fff', cursor: 'pointer' },
     // The table box scrolls inside itself, so the header (top) and footer (bottom) can stay fixed
-    tableWrapper: { overflow: 'auto', maxHeight: 'calc(100vh - 220px)', minHeight: '320px', background: '#fff', borderRadius: '6px', border: '1px solid #d1d5db', position: 'relative' },
-    table: { width: '100%', borderCollapse: 'separate', borderSpacing: 0, minWidth: '1900px' },
-    th: { padding: '10px 6px', fontSize: '11px', fontWeight: 700, color: '#374151', textAlign: 'center', position: 'sticky', top: 0, zIndex: 3, userSelect: 'none', background: '#f3f4f6', borderRight: '1px solid #d1d5db', borderBottom: '2px solid #d1d5db' },
+    tableWrapper: { overflow: 'auto', height: tableHeight, boxSizing: 'border-box', background: '#fff', borderRadius: '6px', border: LINE, position: 'relative' },
+    table: { width: '100%', borderCollapse: 'separate', borderSpacing: 0 },
+    th: { padding: '10px 6px', fontSize: '13px', fontWeight: 700, color: THEME.text, textAlign: 'center', position: 'sticky', top: 0, zIndex: 3, userSelect: 'none', background: THEME.head, borderRight: LINE, borderBottom: LINE },
     thContent: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' },
-    thLabel: (wrap) => ({ whiteSpace: wrap ? 'normal' : 'nowrap', lineHeight: '1.3' }),
+    thLabel: { whiteSpace: 'normal', lineHeight: '1.3' },
     filterBtn: (active) => ({
       display: 'inline-flex',
       alignItems: 'center',
@@ -1387,8 +1962,9 @@ const YarnMovementReport = () => {
     }),
     filterDropdown: {
       position: 'fixed',
-      top: dropdownCoords.y,
-      left: dropdownCoords.x,
+      top: 0,
+      left: 0,
+      visibility: 'hidden',
       background: '#fff',
       border: '1px solid #999',
       borderRadius: '4px',
@@ -1402,21 +1978,21 @@ const YarnMovementReport = () => {
     },
     filterSearch: { width: '100%', padding: '6px 8px', borderRadius: '3px', border: '1px solid #d0d0d0', fontSize: '12px', marginBottom: '8px', boxSizing: 'border-box', outline: 'none' },
     filterList: { overflowY: 'auto', flex: 1, maxHeight: '200px', marginBottom: '8px', border: '1px solid #d0d0d0', padding: '4px' },
-    filterItem: { display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 4px', fontSize: '12px', cursor: 'pointer' },
+    filterItem: { display: 'flex', alignItems: 'center', gap: '6px', padding: '4px 4px', fontSize: '13px', cursor: 'pointer' },
     filterActions: { display: 'flex', justifyContent: 'flex-end', gap: '6px', borderTop: '1px solid #d0d0d0', paddingTop: '8px', marginTop: '4px' },
     filterBtnOk: { padding: '5px 14px', borderRadius: '3px', border: '1px solid #1a73e8', cursor: 'pointer', fontSize: '12px', fontWeight: 600, background: '#1a73e8', color: '#fff' },
     filterBtnCancel: { padding: '5px 14px', borderRadius: '3px', border: '1px solid #d0d0d0', cursor: 'pointer', fontSize: '12px', fontWeight: 600, background: '#fff', color: '#555' },
-    td: { padding: '8px 6px', fontSize: '12px', textAlign: 'center', color: '#333', background: '#fff', borderRight: '1px solid #e5e7eb', borderBottom: '1px solid #e5e7eb' },
+    td: { padding: '5px 8px', whiteSpace: 'nowrap', fontSize: '14px', textAlign: 'center', color: THEME.text, background: THEME.cell, borderRight: LINE, borderBottom: LINE },
     tdNumeric: { fontWeight: 600, color: '#000' },
     remarksCell: { padding: 0, cursor: 'text' },
-    remarksDisplay: { display: 'block', padding: '8px 6px', textAlign: 'left' },
+    remarksDisplay: { display: 'block', padding: '6px', textAlign: 'left', whiteSpace: 'nowrap' },
     remarksInput: { width: '100%', height: '100%', padding: '8px 6px', fontSize: '12px', textAlign: 'left', border: 'none', outline: 'none', background: '#eff6ff', boxSizing: 'border-box' },
     footerRow: { background: '#f5f5f5' },
-    footerTd: { padding: '10px 6px', fontSize: '12px', fontWeight: 700, textAlign: 'center', position: 'sticky', bottom: 0, zIndex: 3, borderTop: '2px solid #d0d0d0', borderRight: '1px solid #d1d5db', color: '#000', background: '#f5f5f5' },
+    footerTd: { padding: '10px 6px', fontSize: '14px', fontWeight: 700, textAlign: 'center', position: 'sticky', bottom: 0, zIndex: 3, borderTop: LINE, borderRight: LINE, color: THEME.text, background: THEME.head },
     noData: { textAlign: 'center', padding: '40px', color: '#888', fontSize: '14px' },
     loadMoreRow: { textAlign: 'center', padding: '10px', color: '#1a73e8', fontSize: '12px', fontWeight: 600, background: '#fff' },
     activeFilterDot: { display: 'inline-block', width: '5px', height: '5px', background: '#1a73e8', borderRadius: '50%', marginLeft: '2px' },
-    recordCount: { marginTop: '12px', fontSize: '13px', color: '#666', textAlign: 'right', fontWeight: 600 },
+    recordCount: { marginTop: '4px', fontSize: '12px', color: '#666', textAlign: 'right', fontWeight: 600 },
     overlay: {
       position: 'fixed',
       top: 0,
@@ -1465,7 +2041,7 @@ const YarnMovementReport = () => {
 
   if (loading && data.length === 0) {
     return (
-      <div style={{ ...styles.container, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <div style={{ ...styles.container, display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '60vh' }}>
         <div style={{ width: 320, maxWidth: '100%' }}>
           <ProgressBar percent={percent} label="Loading yarn movement data..." />
         </div>
@@ -1504,16 +2080,24 @@ const YarnMovementReport = () => {
         >
           Daily Transaction
         </button>
+        {Object.entries(SUMMARY_VIEWS).map(([key, v]) => (
+          <button
+            key={key}
+            type="button"
+            style={styles.tab(activeTab === key)}
+            onClick={() => { setActiveFilterCol(null); setActiveTab(key); }}
+          >
+            {v.tab}
+          </button>
+        ))}
       </div>
 
-      {/* Loading progress: stays on screen after it reaches 100% */}
-      {(loading || !loadError) && (
+      {/* Loading progress: hidden when finished, to save screen space */}
+      {loading && (
         <div role="status" style={{ marginBottom: 8 }}>
           <ProgressBar
             percent={percent}
-            label={loading
-              ? `${data.length.toLocaleString('en-US')} rows loaded. Totals are not final yet.`
-              : `All ${data.length.toLocaleString('en-US')} rows loaded.`}
+            label={`${data.length.toLocaleString('en-US')} rows loaded. Totals are not final yet.`}
           />
         </div>
       )}
@@ -1526,7 +2110,8 @@ const YarnMovementReport = () => {
 
       {activeTab === 'movement' && (
         <>
-          <div style={{ marginBottom: 12, fontSize: 13, fontWeight: 600, color: '#555' }}>
+          <div style={styles.topLine}>
+          <div style={{ fontSize: 12, fontWeight: 600, color: '#555' }}>
             {allHistory ? 'Showing all history.' : `Showing records from ${monthLabel(DT_OPENING_DATE)} onward.`}
             <button
               style={{ ...styles.clearBtn, marginLeft: 10 }}
@@ -1536,22 +2121,18 @@ const YarnMovementReport = () => {
             >
               {allHistory ? 'Show recent only' : 'Load all history'}
             </button>
-            <button style={{ ...styles.clearBtn, marginLeft: 8 }} onClick={refresh} disabled={loading || isDirty}>
+            <button style={{ ...styles.clearBtn, marginLeft: 8 }} onClick={() => { refresh(); yarnDye.reload(); setStockKey((k) => k + 1); }} disabled={loading || isDirty}>
               Refresh
             </button>
           </div>
-          <div style={styles.summarySection}>
-            <div style={styles.summaryTitle}>Quick Summary</div>
-            <div style={styles.summaryGrid}>
-              {SUMMARY_CARDS.map(card => (
-                <div key={card.key} style={styles.summaryCard(card.color)}>
-                  <div style={styles.summaryLabel}>{card.label}</div>
-                  <div style={styles.summaryValue}>
-                    {(grandTotals[card.key] || 0).toFixed(2)}
-                  </div>
-                </div>
-              ))}
-            </div>
+          <div style={styles.summaryRow}>
+            {SUMMARY_CARDS.map(card => (
+              <div key={card.key} style={styles.summaryCard(card.color)}>
+                <span style={styles.summaryLabel}>{card.label}</span>
+                <span style={styles.summaryValue}>{(grandTotals[card.key] || 0).toFixed(2)}</span>
+              </div>
+            ))}
+          </div>
           </div>
 
           <div style={styles.toolbar}>
@@ -1570,9 +2151,6 @@ const YarnMovementReport = () => {
               )}
             </div>
             <div style={styles.toolbarRight}>
-              <button style={styles.wrapBtn(wrapText)} onClick={() => setWrapText(!wrapText)}>
-                {wrapText ? 'Wrap Text ON' : 'Wrap Text OFF'}
-              </button>
               <label style={{ fontSize: '13px', color: '#555', display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 600 }}>
                 Month Filter:
                 <select style={styles.monthSelect} value={monthFilter} onChange={e => setMonthFilter(e.target.value)}>
@@ -1584,7 +2162,7 @@ const YarnMovementReport = () => {
             </div>
           </div>
 
-          <div ref={tableWrapRef} style={styles.tableWrapper} onScroll={loadMoreIfNeeded}>
+          <div ref={tableWrapRef} style={styles.tableWrapper} onScroll={() => { setActiveFilterCol(null); loadMoreIfNeeded(); }}>
             <table style={styles.table}>
               <thead>
                 <tr>
@@ -1593,7 +2171,7 @@ const YarnMovementReport = () => {
                     return (
                       <th key={col.key} style={{ ...styles.th, width: col.width }}>
                         <div style={styles.thContent}>
-                          <span style={styles.thLabel(wrapText)}>{col.label}</span>
+                          <span style={styles.thLabel}>{col.label}</span>
                           <button
                             style={styles.filterBtn(hasFilter)}
                             onClick={(e) => openExcelFilter(col.key, e)}
@@ -1617,8 +2195,8 @@ const YarnMovementReport = () => {
                     </td>
                   </tr>
                 ) : (
-                  visibleRows.map((row, idx) => (
-                    <tr key={row.id} style={{ background: idx % 2 === 0 ? '#fff' : '#fafafa' }}>
+                  visibleRows.map((row) => (
+                    <tr key={row.id}>
                       {COLUMNS.map(col => {
                         if (col.key === 'remarks') {
                           const isEditing = editingRemarksId === row.id;
@@ -1640,13 +2218,13 @@ const YarnMovementReport = () => {
                                   style={styles.remarksInput}
                                 />
                               ) : (
-                                <span style={{ ...styles.remarksDisplay, whiteSpace: wrapText ? 'normal' : 'nowrap' }}>{row.remarks || '-'}</span>
+                                <span style={styles.remarksDisplay}>{row.remarks || '-'}</span>
                               )}
                             </td>
                           );
                         }
                         return (
-                          <td key={col.key} style={{ ...styles.td, ...(col.type === 'numeric' ? styles.tdNumeric : {}), whiteSpace: wrapText ? 'normal' : 'nowrap' }}>
+                          <td key={col.key} style={{ ...styles.td, ...(col.type === 'numeric' ? styles.tdNumeric : {}) }}>
                             {col.type === 'numeric' ? (parseFloat(row[col.key]) || 0).toFixed(2) : row[col.key] || '-'}
                           </td>
                         );
@@ -1669,7 +2247,7 @@ const YarnMovementReport = () => {
                     {COLUMNS.map(col => (
                       <td key={col.key} style={styles.footerTd}>
                         {col.key === 'date' ? <span style={{ fontWeight: 700, color: '#1a73e8' }}>SUB-TOTAL</span> :
-                         NUMERIC_KEYS.includes(col.key) ? <span style={{ color: '#000', fontSize: '13px' }}>{(filteredTotals[col.key] || 0).toFixed(2)}</span> : '-'}
+                         NUMERIC_KEYS.includes(col.key) ? <span style={{ color: '#000', fontSize: '14px' }}>{(filteredTotals[col.key] || 0).toFixed(2)}</span> : '-'}
                       </td>
                     ))}
                   </tr>
@@ -1678,40 +2256,71 @@ const YarnMovementReport = () => {
             </table>
           </div>
 
-          {activeFilterCol && tempFilterSelection && (
+          {activeFilterCol && tempFilterSelection && createPortal(
             <>
               <div style={styles.overlay} onClick={() => setActiveFilterCol(null)}></div>
-              <div className="filter-dropdown-content" style={styles.filterDropdown}>
+              <div className="filter-dropdown-content" ref={(el) => positionUnder(filterAnchorRef.current, el)} style={styles.filterDropdown}>
                 <input type="text" placeholder="Search items..." style={styles.filterSearch} value={filterSearchText} onChange={e => setFilterSearchText(e.target.value)} autoFocus />
                 <div style={styles.filterList}>
                   <label style={styles.filterItem}>
                     <input type="checkbox" checked={tempFilterSelection.size === filterOptions.length} onChange={selectAllTemp} />
                     <strong>(Select All)</strong>
                   </label>
-                  {filterOptions.filter(v => String(v).toLowerCase().includes(filterSearchText.toLowerCase())).slice(0, 200).map(v => (
+                  {activeFilterCol === 'date' ? (
+                    <DateTree values={filterOptions.filter(v => dateMatches(v, filterSearchText))} selected={tempFilterSelection} onChange={setTempFilterSelection} />
+                  ) : filterOptions.filter(v => String(v).toLowerCase().includes(filterSearchText.toLowerCase())).slice(0, 200).map(v => (
                     <label key={v} style={styles.filterItem}>
                       <input type="checkbox" checked={tempFilterSelection.has(v)} onChange={() => toggleTempValue(v)} />
                       <span>{v === '' ? '(Blank)' : v}</span>
                     </label>
                   ))}
-                  {filterOptions.length > 200 && <div style={styles.filterItem}>Showing up to 200. Type to find others.</div>}
+                  {activeFilterCol !== 'date' && filterOptions.length > 200 && <div style={styles.filterItem}>Showing up to 200. Type to find others.</div>}
                 </div>
                 <div style={styles.filterActions}>
                   <button style={styles.filterBtnCancel} onClick={cancelExcelFilter}>Cancel</button>
                   <button style={styles.filterBtnOk} onClick={applyExcelFilter}>APPLY</button>
                 </div>
               </div>
-            </>
+            </>,
+            document.body
           )}
 
           <div style={styles.recordCount}>
             Showing <strong>{visibleRows.length}</strong> of <strong>{filteredData.length}</strong> records
-            {hasActiveFilters && <span> (filtered from {data.length})</span>}
+            {hasActiveFilters && <span> (filtered from {movementRows.length})</span>}
           </div>
         </>
       )}
 
-      {activeTab === 'dailyTransaction' && <DailyTransactionTab movements={data} loading={loading} loadError={loadError} />}
+      {SUMMARY_VIEWS[activeTab] && (
+        <SummaryTab
+          key={activeTab}
+          view={activeTab}
+          rows={movementRows}
+          loading={loading}
+          loadError={loadError}
+        />
+      )}
+
+      {activeTab === 'dailyTransaction' && (
+        <>
+          {yarnDye.loading && (
+            <div role="status" style={styles.statusBar(false)}>Loading yarn dyed movement... Totals are not final yet.</div>
+          )}
+          {yarnDye.error && (
+            <div role="alert" style={styles.statusBar(true)}>
+              {yarnDye.error}. Yarn dyed totals are incomplete.
+              <button style={{ ...styles.clearBtn, marginLeft: 12 }} onClick={yarnDye.reload}>Retry</button>
+            </div>
+          )}
+          <DailyTransactionTab
+            movements={data}
+            yarnDyeRows={yarnDye.rows}
+            loading={loading || yarnDye.loading}
+            loadError={loadError || yarnDye.error}
+          />
+        </>
+      )}
     </div>
   );
 };

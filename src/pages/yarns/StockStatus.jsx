@@ -45,6 +45,7 @@ const NUMERIC_KEYS = [
   'assignQty',
   'assignBalance',
   'deliveryKnitting',
+  'deliveryForYd',
   'returnFromKnitting',
   'physicalBalance',
 ]
@@ -94,6 +95,13 @@ const COLUMNS = [
     key: 'deliveryKnitting',
     label: 'Yarn Delivery Qty (Knitting)',
     width: 140,
+    numeric: true,
+  },
+
+  {
+    key: 'deliveryForYd',
+    label: 'Yarn Delivery Qty (Yarn Dyeing)',
+    width: 150,
     numeric: true,
   },
 

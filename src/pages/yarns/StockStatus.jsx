@@ -45,7 +45,6 @@ const NUMERIC_KEYS = [
   'assignQty',
   'assignBalance',
   'deliveryKnitting',
-  'deliveryForYd',
   'returnFromKnitting',
   'physicalBalance',
 ]
@@ -98,12 +97,6 @@ const COLUMNS = [
     numeric: true,
   },
 
-  {
-    key: 'deliveryForYd',
-    label: 'Yarn Delivery Qty (Yarn Dyeing)',
-    width: 150,
-    numeric: true,
-  },
 
   {
     key: 'returnFromKnitting',
@@ -209,11 +202,9 @@ const calcAssignBalance = ({
   physicalBalance,
   assignQty,
   deliveryKnitting,
-  deliveryForYd,
 }) =>
   num(physicalBalance) +
-  num(deliveryKnitting) +
-  num(deliveryForYd) -
+  num(deliveryKnitting) -
   num(assignQty)
 
 // Rows from the API.
@@ -242,9 +233,7 @@ const normalizeRow = (row) => {
     returnSpinning: num(row.returnSpinning),
     assignQty: num(row.assignQty),
     deliveryKnitting: num(row.deliveryKnitting),
-    deliveryForYd: num(row.deliveryForYd),
     returnFromKnitting: num(row.returnFromKnitting),
-    returnFromYd: num(row.returnFromYd),
 
     assignBalance:
       row.assignBalance !== undefined && row.assignBalance !== null
@@ -253,7 +242,6 @@ const normalizeRow = (row) => {
             physicalBalance,
             assignQty: row.assignQty,
             deliveryKnitting: row.deliveryKnitting,
-            deliveryForYd: row.deliveryForYd,
           }),
 
     physicalBalance,

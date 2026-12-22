@@ -33,10 +33,9 @@ import useAxiosPrivate from '../../hooks/UseAxiosPrivate'
 // CONSTANTS
 // --------------------------------------------------
 
-// Assign Qty, Yarn Delivery Qty (Knitting) and Return Received
-// Qty (Knitting) are counted only from this date onward.
-// Older assign / delivery / return records are ignored.
 // Sent to the backend as the `fromDate` query param.
+// NOTE: the backend currently ignores it and uses its own fixed start date
+// (see getStockStartDate in the yarn stock controller).
 const START_DATE = '2026-11-21'
 
 const NUMERIC_KEYS = [
@@ -46,71 +45,28 @@ const NUMERIC_KEYS = [
   'assignBalance',
   'deliveryKnitting',
   'returnFromKnitting',
+  'deliveryForYd',
+  'returnFromYd',
   'physicalBalance',
 ]
 
 const COLUMNS = [
   { key: 'supplierName', label: 'Supplier Name', width: 170 },
-
   { key: 'piNo', label: 'PI No', width: 145 },
-
   { key: 'lcNo', label: 'LC No', width: 145 },
-
   { key: 'yarnCount', label: 'Yarn Count', width: 100 },
-
   { key: 'composition', label: 'Yarn Composition', width: 160 },
-
   { key: 'lot', label: 'Lot', width: 110 },
-
-  {
-    key: 'received',
-    label: 'Yarn Received Qty',
-    width: 125,
-    numeric: true,
-  },
-
-  {
-    key: 'returnSpinning',
-    label: 'Return to Spinning',
-    width: 125,
-    numeric: true,
-  },
-
-  {
-    key: 'assignQty',
-    label: 'Assign Qty',
-    width: 110,
-    numeric: true,
-  },
-
-  {
-    key: 'assignBalance',
-    label: 'Assign Balance',
-    width: 120,
-    numeric: true,
-  },
-
-  {
-    key: 'deliveryKnitting',
-    label: 'Yarn Delivery Qty (Knitting)',
-    width: 140,
-    numeric: true,
-  },
-
-
-  {
-    key: 'returnFromKnitting',
-    label: 'Return Received Qty (Knitting)',
-    width: 145,
-    numeric: true,
-  },
-
-  {
-    key: 'physicalBalance',
-    label: 'Total Physical Stock',
-    width: 145,
-    numeric: true,
-  },
+  { key: 'batchNo', label: 'Batch No', width: 100 },
+  { key: 'received', label: 'Yarn Received Qty', width: 125, numeric: true },
+  { key: 'returnSpinning', label: 'Return to Spinning', width: 125, numeric: true },
+  { key: 'assignQty', label: 'Assign Qty', width: 110, numeric: true },
+  { key: 'assignBalance', label: 'Assign Balance', width: 120, numeric: true },
+  { key: 'deliveryKnitting', label: 'Yarn Delivery Qty (Knitting)', width: 140, numeric: true },
+  { key: 'returnFromKnitting', label: 'Return Received Qty (Knitting)', width: 145, numeric: true },
+  { key: 'deliveryForYd', label: 'Yarn Delivery Qty (Yarn Dye)', width: 140, numeric: true },
+  { key: 'returnFromYd', label: 'Return Received Qty (Yarn Dye)', width: 145, numeric: true },
+  { key: 'physicalBalance', label: 'Total Physical Stock', width: 145, numeric: true },
 ]
 
 const REMARKS_WIDTH = 170
@@ -131,14 +87,13 @@ const CARD_COLORS = {
 }
 
 // ===== AUTO-FIT LAYOUT CONFIG =====
-// The table box always fills the rest of the screen:
-// bigger screen = taller table, smaller screen = shorter table.
+// The table box always fills the rest of the screen.
 const MIN_TABLE_HEIGHT = 260 // only a safety minimum
 // Space kept free under the table (the "Showing x of y" line + a little gap)
 const BOTTOM_RESERVE = 56
 
 // The ERP has its own zoom (67% / 100% ...). With CSS zoom / scale the real
-// screen pixels are not the same as the CSS pixels, so the height is corrected
+// screen pixels differ from the CSS pixels, so the height is corrected
 // by this factor. 1 = no zoom.
 const getZoomScale = (el) => {
   const rect = el.getBoundingClientRect()
@@ -182,35 +137,22 @@ const calcPhysicalBalance = ({
   num(returnFromKnitting) +
   num(returnFromYd)
 
-// Assign Balance = the yarn still free to assign.
-//   Assign Balance = Physical Stock + Delivery (Knitting) - Assign Qty
-// which is the same as
-//   Received - Return to Spinning - Assign Qty + Return from Knitting
-// - At first (nothing assigned) Assign Balance = Physical Stock.
-// - Assigning a qty reduces Assign Balance by that qty (Assign Qty adds up
-//   on every re-assign).
-// - Delivery to knitting reduces Physical Stock only; Assign Balance does
-//   not change.
-// - Return from knitting reduces the net delivery, increases Physical Stock
-//   AND increases Assign Balance by the returned qty.
-// Example: received 10000 -> stock 10000, assign balance 10000.
-//   assign 5000        -> stock 10000, assign balance 5000
-//   deliver 5000       -> stock 5000,  assign balance 5000
-//   re-assign 2000     -> stock 5000,  assign balance 3000
-//   return 1000        -> stock 6000,  assign balance 4000
+// Fallback only: used when the API sends no assignBalance.
+//   Assign Balance = Physical Stock + Delivery (Knitting + Yarn Dye) - Assign Qty
 const calcAssignBalance = ({
   physicalBalance,
   assignQty,
   deliveryKnitting,
+  deliveryForYd,
 }) =>
   num(physicalBalance) +
-  num(deliveryKnitting) -
+  num(deliveryKnitting) +
+  num(deliveryForYd) -
   num(assignQty)
 
 // Rows from the API.
 // The backend (yarnStockTable) already calculates Assign Balance and
-// calculatedPhysicalBalance (including yarn dye delivery / return), so those
-// values are used. If a value is missing, the same rules are the fallback.
+// calculatedPhysicalBalance, so those values are used.
 const normalizeRow = (row) => {
   const physicalBalance =
     row.calculatedPhysicalBalance !== undefined &&
@@ -223,17 +165,19 @@ const normalizeRow = (row) => {
 
     piNo: row.piNo ?? '',
     lcNo: row.lcNo ?? '',
-
     supplierName: row.supplierName ?? '',
     yarnCount: row.yarnCount ?? '',
     composition: row.composition ?? '',
     lot: row.lot ?? '',
+    batchNo: row.batchNo ?? '',
 
     received: num(row.received),
     returnSpinning: num(row.returnSpinning),
     assignQty: num(row.assignQty),
     deliveryKnitting: num(row.deliveryKnitting),
     returnFromKnitting: num(row.returnFromKnitting),
+    deliveryForYd: num(row.deliveryForYd),
+    returnFromYd: num(row.returnFromYd),
 
     assignBalance:
       row.assignBalance !== undefined && row.assignBalance !== null
@@ -242,6 +186,7 @@ const normalizeRow = (row) => {
             physicalBalance,
             assignQty: row.assignQty,
             deliveryKnitting: row.deliveryKnitting,
+            deliveryForYd: row.deliveryForYd,
           }),
 
     physicalBalance,
@@ -253,28 +198,24 @@ const monthLabel = (ym) => {
 
   const [year, month] = ym.split('-')
 
-  return new Date(
-    Number(year),
-    Number(month) - 1,
-    1,
-  ).toLocaleDateString('en-US', {
-    month: 'short',
-    year: 'numeric',
-  })
+  return new Date(Number(year), Number(month) - 1, 1).toLocaleDateString(
+    'en-US',
+    { month: 'short', year: 'numeric' },
+  )
 }
 
 const monthOf = (row) =>
   row.date ? String(row.date).slice(0, 7) : ''
 
-// PI + LC + Lot + Count.
-// Date is deliberately excluded because a row represents
-// one PI/Lot/Count combination, not one movement date.
+// PI + LC + Lot + Count + Batch.
+// Batch is needed because yarn dye returns create separate batch rows.
 const rowKey = (row) =>
   JSON.stringify([
     row.piNo,
     row.lcNo,
     row.lot,
     row.yarnCount,
+    row.batchNo,
   ])
 
 // --------------------------------------------------
@@ -294,15 +235,10 @@ const ColumnFilterDropdown = ({
   const dropdownRef = useRef(null)
 
   const [searchTerm, setSearchTerm] = useState('')
-
   const [tempSelected, setTempSelected] = useState(
     () => new Set(selectedValues),
   )
-
-  const [position, setPosition] = useState({
-    top: 0,
-    left: 0,
-  })
+  const [position, setPosition] = useState({ top: 0, left: 0 })
 
   useEffect(() => {
     const updatePosition = (event) => {
@@ -422,10 +358,7 @@ const ColumnFilterDropdown = ({
     <div
       ref={dropdownRef}
       className="fixed z-[100] bg-white border border-slate-300 rounded-lg shadow-xl w-[280px]"
-      style={{
-        top: `${position.top}px`,
-        left: `${position.left}px`,
-      }}
+      style={{ top: `${position.top}px`, left: `${position.left}px` }}
       onClick={(event) => event.stopPropagation()}
     >
       <div className="p-2 border-b border-slate-200">
@@ -540,7 +473,7 @@ const StockStatus = () => {
   const [summaryError, setSummaryError] = useState('')
 
   // ===== AUTO-FIT (screen size) refs / state =====
-  const topRef = useRef(null) // everything above the table (watched for size changes)
+  const topRef = useRef(null) // everything above the table
   const scrollContainerRef = useRef(null) // the scrolling table box
   // invisible element pinned to the screen: its bottom = bottom of the visible screen
   const viewportProbeRef = useRef(null)
@@ -577,13 +510,11 @@ const StockStatus = () => {
         if (!cancelled) {
           setSummaryError(
             error?.response?.data?.message ||
-            'Failed to load stock summary.',
+              'Failed to load stock summary.',
           )
         }
       } finally {
-        if (!cancelled) {
-          setSummaryLoading(false)
-        }
+        if (!cancelled) setSummaryLoading(false)
       }
     }
 
@@ -592,12 +523,11 @@ const StockStatus = () => {
         setTableLoading(true)
         setTableError('')
 
-        const response = await axiosSecure.get(
-          '/api/yarn-stock/table',
-          {
-            params: { fromDate: START_DATE },
-          },
-        )
+        const response = await axiosSecure.get('/api/yarn-stock/table', {
+          params: { fromDate: START_DATE },
+        })
+
+        console.log(response.data);
 
         if (cancelled) return
 
@@ -613,14 +543,11 @@ const StockStatus = () => {
       } catch (error) {
         if (!cancelled) {
           setTableError(
-            error?.response?.data?.message ||
-            'Failed to load stock table.',
+            error?.response?.data?.message || 'Failed to load stock table.',
           )
         }
       } finally {
-        if (!cancelled) {
-          setTableLoading(false)
-        }
+        if (!cancelled) setTableLoading(false)
       }
     }
 
@@ -637,10 +564,6 @@ const StockStatus = () => {
   // --------------------------------------------------
   // Table box height = (bottom of the visible screen - top of the table box)
   // - the space kept free under the table.
-  // Nothing is hard-coded: a bigger screen gives a taller table, a smaller
-  // screen gives a shorter one. Everything is measured with
-  // getBoundingClientRect (one coordinate space), so it works the same with
-  // the ERP zoom (67% / 100% / ...), browser zoom, phones and tablets.
   const measureFit = useCallback(() => {
     const el = scrollContainerRef.current
 
@@ -648,7 +571,7 @@ const StockStatus = () => {
 
     const rect = el.getBoundingClientRect()
 
-    // zoom factor measured from the box: rendered height / the CSS height we gave it
+    // zoom factor: rendered height / the CSS height we gave it
     const applied = parseFloat(el.style.height)
 
     let k =
@@ -669,7 +592,7 @@ const StockStatus = () => {
     const viewportBottom =
       probeRect && probeRect.height > 0 ? probeRect.bottom : viewH
 
-    // box top measured from the very top of the content, no matter how far
+    // box top measured from the very top of the content, however far
     // the page / the ERP panel is scrolled
     const docTop = document.documentElement.getBoundingClientRect().top
 
@@ -699,7 +622,7 @@ const StockStatus = () => {
   }, [])
 
   // measure on mount, window resize, and whenever the area above the table
-  // changes size (filters, errors, editing toolbar, cards wrapping ...)
+  // changes size
   useLayoutEffect(() => {
     measureFit()
 
@@ -734,7 +657,7 @@ const StockStatus = () => {
       })
     }
 
-    // safety net: cheap re-check (state only changes when the number changes)
+    // safety net: cheap re-check
     const poll = setInterval(measureFit, 800)
 
     let ro = null
@@ -784,9 +707,7 @@ const StockStatus = () => {
   // --------------------------------------------------
 
   const months = useMemo(() => {
-    const monthSet = new Set(
-      data.map(monthOf).filter(Boolean),
-    )
+    const monthSet = new Set(data.map(monthOf).filter(Boolean))
 
     return Array.from(monthSet).sort()
   }, [data])
@@ -814,9 +735,7 @@ const StockStatus = () => {
       if (column.numeric) {
         sorted.sort((a, b) => Number(a) - Number(b))
       } else {
-        sorted.sort((a, b) =>
-          String(a).localeCompare(String(b)),
-        )
+        sorted.sort((a, b) => String(a).localeCompare(String(b)))
       }
 
       result[column.key] = sorted
@@ -832,10 +751,7 @@ const StockStatus = () => {
   const filteredData = useMemo(() => {
     return data.filter((row) => {
       // Month filter
-      if (
-        monthFilter !== 'all' &&
-        monthOf(row) !== monthFilter
-      ) {
+      if (monthFilter !== 'all' && monthOf(row) !== monthFilter) {
         return false
       }
 
@@ -850,6 +766,7 @@ const StockStatus = () => {
           row.yarnCount,
           row.composition,
           row.lot,
+          row.batchNo,
         ]
 
         const matches = searchableValues.some((value) =>
@@ -863,19 +780,12 @@ const StockStatus = () => {
       for (const [key, selectedSet] of Object.entries(columnFilters)) {
         if (!selectedSet || selectedSet.size === 0) continue
 
-        if (!selectedSet.has(row[key])) {
-          return false
-        }
+        if (!selectedSet.has(row[key])) return false
       }
 
       return true
     })
-  }, [
-    data,
-    monthFilter,
-    searchText,
-    columnFilters,
-  ])
+  }, [data, monthFilter, searchText, columnFilters])
 
   // --------------------------------------------------
   // TOTALS
@@ -885,12 +795,12 @@ const StockStatus = () => {
     const result = {}
 
     NUMERIC_KEYS.forEach((key) => {
-      result[key] = filteredData.reduce(
-        (sum, row) => sum + num(row[key]),
+      const sum = filteredData.reduce(
+        (total, row) => total + num(row[key]),
         0,
       )
 
-      result[key] = Number(result[key].toFixed(2))
+      result[key] = Number(sum.toFixed(2))
     })
 
     return result
@@ -901,8 +811,7 @@ const StockStatus = () => {
   // --------------------------------------------------
 
   // Summary values are authoritative backend calculations.
-  // Do not recalculate them in the frontend: doing so mixes
-  // unrelated deliveries with assigned quantities.
+  // Do not recalculate them in the frontend.
   const summaryValues = useMemo(() => ({
     received: num(stockSummary?.spinningMovement?.received),
     returnSpinning: num(stockSummary?.spinningMovement?.returned),
@@ -910,6 +819,8 @@ const StockStatus = () => {
     assignBalance: num(stockSummary?.reservedStock?.totalQty),
     deliveryKnitting: num(stockSummary?.yarnMovement?.delivered),
     returnFromKnitting: num(stockSummary?.yarnMovement?.returned),
+    deliveryForYd: num(stockSummary?.yarnDyeDelivery?.delivered),
+    returnFromYd: num(stockSummary?.yarnDyeReturn?.returned),
     physicalBalance: num(stockSummary?.totalStock?.totalQty),
   }), [stockSummary])
 
@@ -931,22 +842,19 @@ const StockStatus = () => {
     setOpenFilter(null)
   }
 
-  const handleColumnFilterApply = useCallback(
-    (key, selectedArray) => {
-      setColumnFilters((previous) => {
-        const next = { ...previous }
+  const handleColumnFilterApply = useCallback((key, selectedArray) => {
+    setColumnFilters((previous) => {
+      const next = { ...previous }
 
-        if (!selectedArray || selectedArray.length === 0) {
-          delete next[key]
-        } else {
-          next[key] = new Set(selectedArray)
-        }
+      if (!selectedArray || selectedArray.length === 0) {
+        delete next[key]
+      } else {
+        next[key] = new Set(selectedArray)
+      }
 
-        return next
-      })
-    },
-    [],
-  )
+      return next
+    })
+  }, [])
 
   const clearColumnFilter = (key) => {
     setColumnFilters((previous) => {
@@ -957,9 +865,7 @@ const StockStatus = () => {
   }
 
   const toggleFilter = (key) => {
-    setOpenFilter((previous) =>
-      previous === key ? null : key,
-    )
+    setOpenFilter((previous) => (previous === key ? null : key))
   }
 
   const isColumnFiltered = (key) => {
@@ -1072,6 +978,20 @@ const StockStatus = () => {
       value: summaryValues.returnFromKnitting,
     },
     {
+      key: 'deliveryForYd',
+      label: 'Delivery (Yarn Dye)',
+      icon: ArrowRightCircle,
+      color: 'purple',
+      value: summaryValues.deliveryForYd,
+    },
+    {
+      key: 'returnFromYd',
+      label: 'Return (Yarn Dye)',
+      icon: RotateCcw,
+      color: 'orange',
+      value: summaryValues.returnFromYd,
+    },
+    {
       key: 'physicalBalance',
       label: 'Total Physical Stock',
       icon: Scale,
@@ -1093,12 +1013,10 @@ const StockStatus = () => {
 
   return (
     <div
-      style={{
-        fontFamily: "'Inter', 'Segoe UI', system-ui, sans-serif",
-      }}
+      style={{ fontFamily: "'Inter', 'Segoe UI', system-ui, sans-serif" }}
       className="w-full p-4 md:p-6"
     >
-      {/* Invisible screen-height probe (used only to measure the bottom of the visible screen) */}
+      {/* Invisible screen-height probe */}
       <div
         ref={viewportProbeRef}
         aria-hidden="true"
@@ -1116,15 +1034,10 @@ const StockStatus = () => {
       {/* everything above the table box (watched for size changes) */}
       <div ref={topRef}>
         {/* HEADER */}
-
         <div className="mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
           <div>
             <h1 className="text-xl md:text-2xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
-              <PackageSearch
-                className="text-amber-600"
-                size={24}
-              />
-
+              <PackageSearch className="text-amber-600" size={24} />
               YARN STOCK STATUS
             </h1>
 
@@ -1139,13 +1052,15 @@ const StockStatus = () => {
             title="Refresh yarn stock data"
             className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
-            <RefreshCw size={15} className={summaryLoading || tableLoading ? "animate-spin" : ""} />
+            <RefreshCw
+              size={15}
+              className={summaryLoading || tableLoading ? 'animate-spin' : ''}
+            />
             Refresh
           </button>
         </div>
 
         {/* SUMMARY ERROR */}
-
         {summaryError && (
           <div className="mb-3 flex items-center gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
             <AlertCircle size={16} />
@@ -1154,8 +1069,7 @@ const StockStatus = () => {
         )}
 
         {/* SUMMARY CARDS */}
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3 mb-5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-3 mb-5">
           {summaryCards.map((card) => {
             const Icon = card.icon
 
@@ -1195,19 +1109,16 @@ const StockStatus = () => {
         </div>
 
         {/* FILTERS */}
-
         <div className="mb-4">
           <div className="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
             <div className="flex items-center gap-2 text-slate-700 shrink-0 pl-2">
               <Filter size={16} className="text-slate-500" />
-
               <span className="text-sm font-bold uppercase tracking-wide">
                 Filters
               </span>
             </div>
 
             {/* MONTH FILTER */}
-
             <select
               value={monthFilter}
               onChange={(event) => setMonthFilter(event.target.value)}
@@ -1223,7 +1134,6 @@ const StockStatus = () => {
             </select>
 
             {/* GLOBAL SEARCH */}
-
             <div className="relative flex-1 min-w-[200px]">
               <Search
                 size={16}
@@ -1234,7 +1144,7 @@ const StockStatus = () => {
                 type="text"
                 value={searchText}
                 onChange={(event) => setSearchText(event.target.value)}
-                placeholder="Search supplier, PI, LC, yarn count, composition, lot..."
+                placeholder="Search supplier, PI, LC, yarn count, composition, lot, batch..."
                 className="w-full text-sm border border-slate-300 rounded-lg pl-9 pr-9 py-2 bg-slate-50 text-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-400"
               />
 
@@ -1250,7 +1160,6 @@ const StockStatus = () => {
             </div>
 
             {/* CLEAR FILTERS */}
-
             {hasFilters && (
               <button
                 onClick={handleClearAll}
@@ -1263,16 +1172,12 @@ const StockStatus = () => {
           </div>
 
           {/* REMARKS EDITING TOOLBAR */}
-
           {editingKey && (
             <div className="mt-3 flex justify-end">
               <div className="flex items-center gap-2 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 shadow-sm">
                 <div className="flex items-center gap-1.5 text-amber-800 mr-2">
                   <Pencil size={14} />
-
-                  <span className="text-xs font-semibold">
-                    Editing remarks
-                  </span>
+                  <span className="text-xs font-semibold">Editing remarks</span>
                 </div>
 
                 <div className="h-4 w-px bg-amber-300" />
@@ -1298,7 +1203,6 @@ const StockStatus = () => {
         </div>
 
         {/* TABLE ERROR */}
-
         {tableError && (
           <div className="mb-3 flex items-center gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
             <AlertCircle size={16} />
@@ -1308,16 +1212,12 @@ const StockStatus = () => {
       </div>
 
       {/* TABLE
-          The box height is calculated from the screen: it fills everything
-          under the filters. Only the rows scroll; the header stays fixed. */}
-
+          The box height is calculated from the screen. Only the rows scroll;
+          the header stays fixed. */}
       <div
         ref={scrollContainerRef}
         className="overflow-auto rounded-xl border border-slate-300 shadow-sm bg-white"
-        style={{
-          height: fit.height,
-          boxSizing: 'border-box',
-        }}
+        style={{ height: fit.height, boxSizing: 'border-box' }}
       >
         <table
           className="text-[12px]"
@@ -1341,12 +1241,10 @@ const StockStatus = () => {
           </colgroup>
 
           {/* TABLE HEADER (fixed while the rows scroll) */}
-
           <thead>
             <tr>
               {COLUMNS.map((column) => {
                 const filtered = isColumnFiltered(column.key)
-
                 const buttonRef = getFilterButtonRef(column.key)
 
                 return (
@@ -1356,10 +1254,7 @@ const StockStatus = () => {
                     style={{ lineHeight: 1.3 }}
                   >
                     <div className="flex items-center justify-center gap-1.5">
-                      <span
-                        className="text-[11px] truncate"
-                        title={column.label}
-                      >
+                      <span className="text-[11px]" title={column.label}>
                         {column.label}
                       </span>
 
@@ -1398,9 +1293,7 @@ const StockStatus = () => {
                         </div>
 
                         <button
-                          onClick={() =>
-                            clearColumnFilter(column.key)
-                          }
+                          onClick={() => clearColumnFilter(column.key)}
                           className="text-[9px] text-red-600 hover:text-red-800 p-0.5 rounded"
                           title="Clear this filter"
                         >
@@ -1419,7 +1312,6 @@ const StockStatus = () => {
           </thead>
 
           {/* TABLE BODY */}
-
           <tbody>
             {tableLoading ? (
               <tr>
@@ -1432,7 +1324,6 @@ const StockStatus = () => {
                       size={28}
                       className="animate-spin text-slate-300"
                     />
-
                     <p className="text-sm font-medium">
                       Loading stock data...
                     </p>
@@ -1446,10 +1337,7 @@ const StockStatus = () => {
                   className="text-center text-slate-400 py-10"
                 >
                   <div className="flex flex-col items-center gap-2">
-                    <Search
-                      size={32}
-                      className="text-slate-300"
-                    />
+                    <Search size={32} className="text-slate-300" />
 
                     <p className="text-sm font-medium">
                       {data.length === 0
@@ -1494,7 +1382,6 @@ const StockStatus = () => {
                     ))}
 
                     {/* REMARKS */}
-
                     <td
                       className={`px-2 py-2 border-b border-slate-200 align-middle text-center cursor-text ${
                         isEditing ? 'bg-amber-50' : ''
@@ -1533,7 +1420,6 @@ const StockStatus = () => {
           </tbody>
 
           {/* GRAND TOTAL (stays visible at the bottom of the box) */}
-
           {!tableLoading && filteredData.length > 0 && (
             <tfoot>
               <tr className="text-slate-800 font-bold">
@@ -1558,18 +1444,14 @@ const StockStatus = () => {
       </div>
 
       {/* FOOTER */}
-
       {!tableLoading && (
         <p className="mt-3 text-[11px] text-slate-400 text-right">
           Showing {filteredData.length} of {data.length} total records
-          {monthFilter !== 'all'
-            ? ` for ${monthLabel(monthFilter)}`
-            : ''}
+          {monthFilter !== 'all' ? ` for ${monthLabel(monthFilter)}` : ''}
         </p>
       )}
 
       {/* COLUMN FILTER DROPDOWN (outside the table, never clipped / covered) */}
-
       {openFilterColumn && (
         <ColumnFilterDropdown
           key={openFilterColumn.key}

@@ -527,8 +527,6 @@ const StockStatus = () => {
           params: { fromDate: START_DATE },
         })
 
-        console.log(response.data);
-
         if (cancelled) return
 
         if (response?.data?.success) {
@@ -1069,36 +1067,36 @@ const StockStatus = () => {
         )}
 
         {/* SUMMARY CARDS */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-3 mb-5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-2 mb-3">
           {summaryCards.map((card) => {
             const Icon = card.icon
 
             return (
               <div
                 key={card.key}
-                className="bg-slate-50 p-3 rounded-xl border border-slate-200 shadow-sm flex flex-col gap-2 transition hover:shadow-md"
+                className="bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200 shadow-sm flex items-center gap-2 transition hover:shadow-md"
               >
                 <div
-                  className={`p-2 rounded-lg w-fit ${CARD_COLORS[card.color]}`}
+                  className={`p-1.5 rounded-md shrink-0 ${CARD_COLORS[card.color]}`}
                 >
-                  <Icon size={18} />
+                  <Icon size={14} />
                 </div>
 
-                <div>
+                <div className="min-w-0">
                   <p className="text-[10px] font-semibold text-slate-500 uppercase tracking-wide leading-tight">
                     {card.label}
                   </p>
 
                   {summaryLoading ? (
-                    <div className="h-6 w-20 mt-1 bg-slate-200 rounded animate-pulse" />
+                    <div className="h-5 w-16 bg-slate-200 rounded animate-pulse" />
                   ) : (
-                    <p className="text-lg font-bold text-slate-800 mt-0.5">
+                    <p className="text-sm font-bold text-slate-800 leading-tight">
                       {fmt(card.value)}
                     </p>
                   )}
 
                   {card.sub && !summaryLoading && (
-                    <p className="text-[10px] text-slate-400 mt-0.5">
+                    <p className="text-[9px] text-slate-400 leading-tight">
                       {card.sub}
                     </p>
                   )}

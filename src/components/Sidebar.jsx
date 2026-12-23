@@ -730,12 +730,7 @@ export default function Sidebar() {
       permission: "setUserPermission",
       icon: Shirt,
     },
-    {
-      label: "Mis Dashboard",
-      path: "/dashboard/mis-dashboard",
-      permission: "setUserPermission",
-      icon: Layers3,
-    },
+    
     
     {
       label: "Production Planning",
@@ -813,6 +808,12 @@ export default function Sidebar() {
         path: "/dashboard/master-lc",
         icon: DollarSign,
       },
+      {
+      label: "Mis Dashboard",
+      path: "/dashboard/mis-dashboard",
+      permission: "setUserPermission",
+      icon: Layers3,
+    },
       {
         label: "Quarterly Balance",
         path: "/dashboard/quarterly-balance",

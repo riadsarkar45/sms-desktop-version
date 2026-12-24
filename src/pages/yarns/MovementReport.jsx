@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallba
 import { createPortal } from 'react-dom';
 import { useFetchData } from '../../hooks/fetch';
 import useAxiosPrivate from '../../hooks/UseAxiosPrivate';
+import { DailyTransactionTab } from './DailyTransactionTab';
 
 const SPINNING_URL = '/api/spinning-movement-challan';
 const KNITTING_URL = '/api/challan-movement/knittingOrder';
@@ -810,6 +811,8 @@ function useYarnDyeMovements() {
       }
     };
 
+
+
     load();
     return () => controller.abort();
   }, [attempt]);
@@ -821,6 +824,8 @@ function useYarnDyeMovements() {
 
   return { ...state, reload };
 }
+
+
 
 /* ======================================================================== */
 /* ===============  DAILY TRANSACTION TAB (TABLE FILLS SCREEN)  =========== */
@@ -1026,503 +1031,14 @@ function DateTree({ values, selected, onChange }) {
 }
 
 /* ----------------------------- Filter popover ----------------------------- */
-const POPOVER_W = 224;
-const POPOVER_H = 330;
 
-function DtFilterPopover({ values, activeSet, anchorEl, onApply, onClose, isDate }) {
-  const ref = useRef(null);
-  const [search, setSearch] = useState('');
-  const [draft, setDraft] = useState(() => (activeSet ? new Set(activeSet) : new Set(values)));
-
-  useEffect(() => {
-    const onDown = (e) => { if (ref.current && !ref.current.contains(e.target)) onClose(); };
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    window.addEventListener('resize', onClose);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-      window.removeEventListener('resize', onClose);
-    };
-  }, [onClose]);
-
-  const visible = values.filter((v) => (isDate ? dateMatches(v, search) : v.toLowerCase().includes(search.toLowerCase())));
-  const allChecked = visible.length > 0 && visible.every((v) => draft.has(v));
-
-  const toggleAll = () => {
-    setDraft((prev) => {
-      const next = new Set(prev);
-      if (allChecked) visible.forEach((v) => next.delete(v));
-      else visible.forEach((v) => next.add(v));
-      return next;
-    });
-  };
-
-  useLayoutEffect(() => {
-    positionUnder(anchorEl, ref.current);
-  });
-
-  const toggleOne = (v) => {
-    setDraft((prev) => {
-      const next = new Set(prev);
-      if (next.has(v)) next.delete(v); else next.add(v);
-      return next;
-    });
-  };
-
-  return createPortal(
-    <div
-      ref={ref}
-      onMouseDown={(e) => e.stopPropagation()}
-      style={{ position: 'fixed', left: 0, top: 0, visibility: 'hidden', width: POPOVER_W, maxHeight: POPOVER_H, zIndex: 99999, background: '#fff', border: '1px solid #999', borderRadius: 4, boxShadow: '0 4px 16px rgba(0,0,0,0.2)', padding: 10, display: 'flex', flexDirection: 'column', fontSize: 12, color: '#222', fontWeight: 400, textTransform: 'none' }}
-    >
-      <input
-        autoFocus
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search items..."
-        style={{ width: '100%', padding: '6px 8px', borderRadius: 3, border: '1px solid #d0d0d0', fontSize: 12, marginBottom: 8, boxSizing: 'border-box', outline: 'none' }}
-      />
-      <div style={{ overflowY: 'auto', flex: 1, minHeight: 60, border: '1px solid #d0d0d0', padding: 4, marginBottom: 8 }}>
-        {visible.length === 0 ? (
-          <div style={{ padding: 8, color: '#999', fontStyle: 'italic' }}>No matches</div>
-        ) : (
-          <>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, padding: 4, cursor: 'pointer', fontWeight: 700 }}>
-              <input type="checkbox" checked={allChecked} onChange={toggleAll} />
-              (Select All)
-            </label>
-            {isDate ? <DateTree values={visible} selected={draft} onChange={setDraft} /> : visible.map((v) => (
-              <label key={v} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: 4, cursor: 'pointer' }}>
-                <input type="checkbox" checked={draft.has(v)} onChange={() => toggleOne(v)} />
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v === '' ? '(Blank)' : v}</span>
-              </label>
-            ))}
-          </>
-        )}
-      </div>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, borderTop: '1px solid #d0d0d0', paddingTop: 8 }}>
-        <button onClick={onClose} style={{ padding: '5px 14px', borderRadius: 3, border: '1px solid #d0d0d0', cursor: 'pointer', fontSize: 12, fontWeight: 600, background: '#fff', color: '#555' }}>Cancel</button>
-        <button onClick={() => onApply(draft)} style={{ padding: '5px 14px', borderRadius: 3, border: '1px solid #1a73e8', cursor: 'pointer', fontSize: 12, fontWeight: 600, background: '#1a73e8', color: '#fff' }}>APPLY</button>
-      </div>
-    </div>,
-    document.body
-  );
-}
-
-const DtFilterIcon = ({ active }) => (
-  <svg width="12" height="12" viewBox="0 0 24 24" fill={active ? '#1a73e8' : 'none'} stroke={active ? '#1a73e8' : '#444'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
-  </svg>
-);
 
 // Daily Transaction remarks stay when switching between the tabs
-const dtRemarksStore = { draft: {}, saved: {} };
 
 /* ----------------------------- Daily Transaction component ----------------------------- */
 // `movements` = the merged spinning + knitting rows the page already loaded
 // `yarnDyeRows` = yarn dyeing delivery / received rows
-const DailyTransactionTab = ({ movements, yarnDyeRows, loading, loadError }) => {
-  const [remarksMap, setRemarksMap] = useState(() => dtRemarksStore.draft);
-  const [savedRemarks, setSavedRemarks] = useState(() => dtRemarksStore.saved);
-  useEffect(() => {
-    dtRemarksStore.draft = remarksMap;
-    dtRemarksStore.saved = savedRemarks;
-  }, [remarksMap, savedRemarks]);
-  const [editingDate, setEditingDate] = useState(null);
-  const [editingOriginal, setEditingOriginal] = useState('');
-  const remarksInputRef = useRef(null);
 
-  const [quickFilter, setQuickFilter] = useState('all');
-  const [customFrom, setCustomFrom] = useState('');
-  const [customTo, setCustomTo] = useState('');
-  const [globalSearch, setGlobalSearch] = useState('');
-  const [excelFilters, setExcelFilters] = useState({});
-  const [openFilterCol, setOpenFilterCol] = useState(null);
-  const [openValues, setOpenValues] = useState([]); // filter list frozen while the popover is open
-  const [anchorEl, setAnchorEl] = useState(null);
-
-  // The table box takes all the screen height that is left below the filter bars
-  const wrapperRef = useRef(null);
-  const tableHeight = useFitHeight(wrapperRef, DT_BOTTOM_GAP);
-
-  const closeFilter = useCallback(() => { setOpenFilterCol(null); setAnchorEl(null); }, []);
-
-  /* Date-wise rows with running balance. Balances are calculated on ALL dates,
-     so filtering never changes them. Only dates from the opening date onward are used. */
-  const allRows = useMemo(() => {
-    const map = new Map();
-    const bucket = (date) => {
-      if (!map.has(date)) map.set(date, { date, received: 0, returnSpin: 0, returnKnit: 0, delivery: 0, ydDelivery: 0, ydReceived: 0 });
-      return map.get(date);
-    };
-
-    movements.forEach((m) => {
-      if (!isAtOrAfterOpening(m.eventAt, m.date, 'yarn movement')) return;
-      const b = bucket(m.date);
-      b.received += Number(m.yarnReceivedQty) || 0;
-      b.returnSpin += Number(m.yarnReturnQty) || 0;
-      b.returnKnit += Number(m.returnReceivedQty) || 0;
-      b.delivery += Number(m.yarnDeliveryQty) || 0;
-    });
-    yarnDyeRows.forEach((m) => {
-      if (!isAtOrAfterOpening(m.eventAt, m.date, 'yarn dye movement')) return;
-      const b = bucket(m.date);
-      b.ydDelivery += Number(m.ydDeliveryQty) || 0;
-      b.ydReceived += Number(m.ydReceivedQty) || 0;
-    });
-    bucket(DT_OPENING_DATE); // the opening row always exists
-
-    const sorted = Array.from(map.values()).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-
-    let running = DT_OPENING_BALANCE;
-    return sorted.map((r, i) => {
-      const physical = running + r.received - r.returnSpin + r.returnKnit - r.delivery - r.ydDelivery + r.ydReceived;
-      running = physical;
-      return {
-        ...r,
-        slNo: i + 1,
-        month: monthLabel(r.date),
-        dateLabel: fmtDay(r.date),
-        opening: i === 0 ? DT_OPENING_BALANCE : 0,
-        physical,
-        remarks: remarksMap[r.date] || '',
-      };
-    });
-  }, [movements, yarnDyeRows, remarksMap]);
-
-  const quickRange = useMemo(() => getQuickRange(quickFilter, customFrom, customTo), [quickFilter, customFrom, customTo]);
-  const quickActive = quickFilter !== 'all' && (quickRange.from !== '' || quickRange.to !== '');
-
-  const uniqueValues = useMemo(() => {
-    const vals = {};
-    DT_COLUMNS.forEach((col) => {
-      vals[col.key] = [...new Set(allRows.map((r) => dtCellText(r, col.key)))]
-        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-    });
-    return vals;
-  }, [allRows]);
-
-  const filteredRows = useMemo(() => {
-    const q = globalSearch.trim().toLowerCase();
-    return allRows.filter((row) => {
-      if (quickActive) {
-        if (quickRange.from && row.date < quickRange.from) return false;
-        if (quickRange.to && row.date > quickRange.to) return false;
-      }
-      if (q && !DT_COLUMNS.some((c) => dtCellText(row, c.key).toLowerCase().includes(q))) return false;
-      for (const key in excelFilters) {
-        if (!excelFilters[key].has(dtCellText(row, key))) return false;
-      }
-      return true;
-    });
-  }, [allRows, quickActive, quickRange, globalSearch, excelFilters]);
-
-  const sumRows = (rows) => {
-    const t = {};
-    DT_NUMERIC_KEYS.forEach((k) => { t[k] = rows.reduce((s, r) => s + (Number(r[k]) || 0), 0); });
-    return t;
-  };
-  const totalSums = useMemo(() => sumRows(allRows), [allRows]);
-  const filteredSums = useMemo(() => sumRows(filteredRows), [filteredRows]);
-
-  const hasActiveFilter = quickActive || globalSearch.trim() !== '' || Object.keys(excelFilters).length > 0;
-
-  const handleExport = () => {
-    const filtered = DT_COLUMNS.filter((c) => excelFilters[c.key]).map((c) => c.label);
-    const info = [
-      `Generated: ${new Date().toLocaleString('en-GB')}`,
-      `Days: ${filteredRows.length} of ${allRows.length}`,
-      quickActive && `Period: ${quickRange.from ? fmtDay(quickRange.from) : 'Start'} to ${quickRange.to ? fmtDay(quickRange.to) : 'Today'}`,
-      globalSearch.trim() && `Search: ${globalSearch.trim()}`,
-      filtered.length > 0 && `Filtered by: ${filtered.join(', ')}`,
-      loadError && 'WARNING: data is incomplete (loading failed)',
-    ].filter(Boolean).join('   |   ');
-
-    return exportExcel({
-      fileName: 'Yarn_Daily_Transaction',
-      sheetName: 'Daily Transaction',
-      title: 'DAILY YARN TRANSACTION',
-      info,
-      totalLabel: 'TOTAL',
-      columns: DT_COLUMNS.map((c) => ({
-        ...c,
-        key: c.key === 'dateLabel' ? 'date' : c.key,
-        date: c.key === 'dateLabel',
-        color: c.color || '#000000',
-        align: c.key === 'remarks' ? 'left' : 'center',
-        numFmt: c.key === 'opening' ? '#,##0.00' : undefined,
-      })),
-      // the opening balance belongs to the first day only
-      rows: filteredRows.map((r) => ({ ...r, opening: r.slNo === 1 ? r.opening : null })),
-    });
-  };
-
-  const applyFilter = (colKey, set) => {
-    const all = openValues.length;
-    setExcelFilters((prev) => {
-      const next = { ...prev };
-      if (set.size === 0 || set.size === all) delete next[colKey];
-      else next[colKey] = set;
-      return next;
-    });
-    closeFilter();
-  };
-
-  const handleClear = () => {
-    setGlobalSearch('');
-    setExcelFilters({});
-    setQuickFilter('all');
-    setCustomFrom('');
-    setCustomTo('');
-    closeFilter();
-  };
-
-  /* Remarks editing */
-  const isDirty = useMemo(() => {
-    const keys = new Set([...Object.keys(remarksMap), ...Object.keys(savedRemarks)]);
-    for (const k of keys) if ((remarksMap[k] || '') !== (savedRemarks[k] || '')) return true;
-    return false;
-  }, [remarksMap, savedRemarks]);
-
-  const startEdit = (date, current) => { setEditingOriginal(current || ''); setEditingDate(date); };
-  const updateRemarks = (date, value) => setRemarksMap((prev) => ({ ...prev, [date]: value }));
-  const commitEdit = () => setEditingDate(null);
-  const cancelEdit = (date) => {
-    setRemarksMap((prev) => ({ ...prev, [date]: editingOriginal }));
-    setEditingDate(null);
-  };
-  const handleRemarksKey = (e, date) => {
-    if (e.key === 'Enter') { e.preventDefault(); commitEdit(); }
-    else if (e.key === 'Escape') { e.preventDefault(); cancelEdit(date); }
-  };
-  const handleSave = () => setSavedRemarks(remarksMap);
-  const handleDiscard = () => { setRemarksMap(savedRemarks); setEditingDate(null); };
-
-  useEffect(() => {
-    if (editingDate !== null && remarksInputRef.current) remarksInputRef.current.focus();
-  }, [editingDate]);
-
-  const S = {
-    panel: { background: '#fff', border: '1px solid #d0d0d0', borderRadius: 6, padding: '8px 12px', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-    quickLabel: { fontSize: 12, fontWeight: 700, color: '#666', textTransform: 'uppercase', letterSpacing: 0.5, marginRight: 4 },
-    pill: (active) => ({ padding: '5px 14px', fontSize: 12, fontWeight: 600, borderRadius: 999, cursor: 'pointer', border: `1px solid ${active ? '#1a73e8' : '#d0d0d0'}`, background: active ? '#1a73e8' : '#fff', color: active ? '#fff' : '#444' }),
-    dateInput: { padding: '4px 8px', border: '1px solid #d0d0d0', borderRadius: 4, fontSize: 12 },
-    searchBox: { display: 'flex', alignItems: 'center', border: '1px solid #d0d0d0', borderRadius: 4, padding: '5px 12px', flex: 1, maxWidth: 380, background: '#fff' },
-    searchInput: { border: 'none', outline: 'none', fontSize: 13, flex: 1, background: 'transparent' },
-    btnGhost: { background: '#fff', color: '#555', border: '1px solid #d0d0d0', padding: '6px 16px', borderRadius: 4, cursor: 'pointer', fontWeight: 600, fontSize: 13 },
-    btnSave: { background: '#1a73e8', color: '#fff', border: 'none', padding: '6px 16px', borderRadius: 4, cursor: 'pointer', fontWeight: 600, fontSize: 13 },
-    btnDiscard: { background: '#fff', color: '#c0392b', border: '1px solid #e0b4b4', padding: '6px 16px', borderRadius: 4, cursor: 'pointer', fontWeight: 600, fontSize: 13 },
-    // Table box: full width, height = rest of the screen
-    wrapper: { height: tableHeight, overflow: 'auto', background: '#fff', border: LINE, borderRadius: 6, position: 'relative' },
-    table: { width: '100%', minWidth: DT_TABLE_MIN_WIDTH, tableLayout: 'fixed', borderCollapse: 'separate', borderSpacing: 0, fontVariantNumeric: 'tabular-nums' },
-    sumLabel: (top) => ({ position: 'sticky', top, zIndex: 4, height: DT_SUM_ROW_H, background: THEME.head, color: THEME.text, fontWeight: 700, fontSize: 12, textAlign: 'right', padding: '0 8px', borderRight: LINE, borderBottom: LINE, whiteSpace: 'nowrap' }),
-    sumCell: (top) => ({ position: 'sticky', top, zIndex: 4, height: DT_SUM_ROW_H, background: THEME.head, color: THEME.text, fontWeight: 700, fontSize: 13, textAlign: 'right', padding: '0 8px', borderRight: LINE, borderBottom: LINE, whiteSpace: 'nowrap' }),
-    sumBlank: (top) => ({ position: 'sticky', top, zIndex: 4, height: DT_SUM_ROW_H, background: THEME.head, borderRight: LINE, borderBottom: LINE }),
-    th: { position: 'sticky', top: DT_SUM_ROW_H * 2, zIndex: 3, height: DT_HEAD_ROW_H, background: THEME.head, color: THEME.text, fontWeight: 600, fontSize: 12, textTransform: 'uppercase', padding: '4px 4px', borderRight: LINE, borderBottom: LINE, userSelect: 'none' },
-    thInner: (numeric) => ({ display: 'flex', alignItems: 'center', justifyContent: numeric ? 'flex-end' : 'center', gap: 4, height: '100%' }),
-    filterBtn: (active) => ({ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '2px 3px', borderRadius: 3, background: active ? '#fbbf24' : '#fff', border: 'none', cursor: 'pointer', flexShrink: 0 }),
-    td: { padding: '8px', fontSize: 13, textAlign: 'center', color: THEME.text, background: THEME.cell, fontWeight: 500, borderRight: LINE, borderBottom: LINE, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
-    tdNum: { textAlign: 'right' },
-    tdRemarks: { padding: 0, borderRight: LINE, borderBottom: LINE, cursor: 'text', textAlign: 'left' },
-    footLabel: { position: 'sticky', bottom: 0, zIndex: 4, height: DT_FOOTER_ROW_H, background: THEME.head, color: THEME.text, fontWeight: 700, fontSize: 12, textAlign: 'center', padding: '0 8px', borderTop: LINE, borderRight: LINE },
-    footCell: { position: 'sticky', bottom: 0, zIndex: 4, height: DT_FOOTER_ROW_H, background: THEME.head, color: THEME.text, fontWeight: 700, fontSize: 13, textAlign: 'right', padding: '0 8px', borderTop: LINE, borderRight: LINE, whiteSpace: 'nowrap' },
-  };
-
-  return (
-    <>
-      {/* Quick filter */}
-      <div style={S.panel}>
-        <span style={S.quickLabel}>Quick Filter:</span>
-        {DT_QUICK_FILTERS.map((q) => (
-          <button key={q.key} type="button" style={S.pill(quickFilter === q.key)} onClick={() => { closeFilter(); setQuickFilter(q.key); }}>
-            {q.label}
-          </button>
-        ))}
-        {quickFilter === 'custom' && (
-          <span style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 8, fontSize: 12, fontWeight: 600, color: '#555' }}>
-            From
-            <input type="date" style={S.dateInput} value={customFrom} max={customTo || undefined} onChange={(e) => setCustomFrom(e.target.value)} />
-            To
-            <input type="date" style={S.dateInput} value={customTo} min={customFrom || undefined} onChange={(e) => setCustomTo(e.target.value)} />
-          </span>
-        )}
-        {quickActive && (
-          <span style={{ marginLeft: 'auto', fontSize: 12, fontWeight: 600, color: '#1a73e8' }}>
-            {quickRange.from ? fmtDay(quickRange.from) : 'Start'} – {quickRange.to ? fmtDay(quickRange.to) : 'Today'}
-          </span>
-        )}
-      </div>
-
-      {/* Search + Save/Discard + Export */}
-      <div style={{ ...S.panel, justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, flexWrap: 'wrap' }}>
-          <div style={S.searchBox}>
-            <span style={{ marginRight: 6, color: '#888' }}>🔍</span>
-            <input
-              type="text"
-              placeholder="Search month, date, quantity, remarks..."
-              style={S.searchInput}
-              value={globalSearch}
-              onChange={(e) => setGlobalSearch(e.target.value)}
-            />
-          </div>
-          {hasActiveFilter && <button style={S.btnGhost} onClick={handleClear}>Clear</button>}
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          {isDirty && (
-            <>
-              <span style={{ fontSize: 13, fontWeight: 600, color: '#dc2626' }}>● Unsaved Changes</span>
-              <button style={S.btnDiscard} onClick={handleDiscard}>Discard</button>
-              <button style={S.btnSave} onClick={handleSave}>Save</button>
-            </>
-          )}
-          <ExportButton onExport={handleExport} disabled={loading || !filteredRows.length} />
-        </div>
-      </div>
-
-      {/* Table (fills the remaining screen) */}
-      <div ref={wrapperRef} style={S.wrapper} onScroll={closeFilter}>
-        <table style={S.table}>
-          <colgroup>
-            {DT_COLUMNS.map((c, i) => (
-              <col key={c.key} style={i === DT_COLUMNS.length - 1 ? undefined : { width: c.width }} />
-            ))}
-          </colgroup>
-
-          <thead>
-            {/* SUM OF TOTAL */}
-            <tr>
-              <td colSpan={DT_LABEL_SPAN - 1} style={S.sumBlank(0)} />
-              <td style={S.sumLabel(0)}>SUM OF TOTAL &gt;&gt;</td>
-              {DT_COLUMNS.slice(DT_LABEL_SPAN).map((c) => (
-                <td key={c.key} style={c.numeric ? S.sumCell(0) : S.sumBlank(0)}>
-                  {c.numeric ? fmtTotal(totalSums[c.key]) : ''}
-                </td>
-              ))}
-            </tr>
-            {/* SUM OF FILTERED */}
-            <tr>
-              <td colSpan={DT_LABEL_SPAN - 1} style={S.sumBlank(DT_SUM_ROW_H)} />
-              <td style={S.sumLabel(DT_SUM_ROW_H)}>SUM OF FILTERED &gt;&gt;</td>
-              {DT_COLUMNS.slice(DT_LABEL_SPAN).map((c) => (
-                <td key={c.key} style={c.numeric ? S.sumCell(DT_SUM_ROW_H) : S.sumBlank(DT_SUM_ROW_H)}>
-                  {c.numeric ? fmtTotal(filteredSums[c.key]) : ''}
-                </td>
-              ))}
-            </tr>
-            {/* Column headers */}
-            <tr>
-              {DT_COLUMNS.map((col) => {
-                const hasFilter = !!excelFilters[col.key];
-                return (
-                  <th key={col.key} style={S.th}>
-                    <div style={S.thInner(col.numeric)}>
-                      <span style={{ whiteSpace: 'normal', lineHeight: 1.25, textAlign: col.numeric ? 'right' : 'center' }}>{col.label}</span>
-                      <button
-                        type="button"
-                        style={S.filterBtn(hasFilter)}
-                        title={`Filter ${col.label}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (openFilterCol === col.key) { closeFilter(); return; }
-                          setAnchorEl(e.currentTarget.closest('th'));
-                          setOpenValues(uniqueValues[col.key]);
-                          setOpenFilterCol(col.key);
-                        }}
-                      >
-                        <DtFilterIcon active={hasFilter} />
-                      </button>
-                    </div>
-                  </th>
-                );
-              })}
-            </tr>
-          </thead>
-
-          <tbody>
-            {filteredRows.length === 0 ? (
-              <tr>
-                <td colSpan={DT_COLUMNS.length} style={{ textAlign: 'center', padding: 40, color: '#888', fontSize: 14, fontStyle: 'italic', background: '#fff' }}>
-                  {loading ? 'No matches yet, still loading...' : 'No records found for the selected filters.'}
-                </td>
-              </tr>
-            ) : (
-              filteredRows.map((row) => (
-                <tr key={row.date}>
-                  {DT_COLUMNS.map((col) => {
-                    if (col.key === 'remarks') {
-                      const isEditing = editingDate === row.date;
-                      return (
-                        <td
-                          key={col.key}
-                          style={S.tdRemarks}
-                          title="Double-click to edit"
-                          onDoubleClick={() => startEdit(row.date, row.remarks)}
-                        >
-                          {isEditing ? (
-                            <input
-                              ref={remarksInputRef}
-                              type="text"
-                              value={row.remarks}
-                              onChange={(e) => updateRemarks(row.date, e.target.value)}
-                              onBlur={commitEdit}
-                              onKeyDown={(e) => handleRemarksKey(e, row.date)}
-                              style={{ width: '100%', height: '100%', padding: '8px', fontSize: 13, border: 'none', outline: 'none', background: '#eff6ff', boxSizing: 'border-box' }}
-                            />
-                          ) : (
-                            <span style={{ display: 'block', padding: '8px', minHeight: 16, fontSize: 13 }}>{row.remarks}</span>
-                          )}
-                        </td>
-                      );
-                    }
-                    const text = dtCellText(row, col.key);
-                    const tone = !col.numeric ? {} : text === '0' ? { color: '#cbd5e1' } : text.startsWith('(') ? { color: '#e11d48' } : {};
-                    return (
-                      <td key={col.key} style={{ ...S.td, ...(col.numeric ? S.tdNum : {}), ...tone }}>
-                        {text}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))
-            )}
-          </tbody>
-
-          <tfoot>
-            <tr>
-              <td colSpan={DT_LABEL_SPAN} style={S.footLabel}>
-                {hasActiveFilter ? 'SUBTOTAL (FILTERED)' : 'SUBTOTAL'}
-              </td>
-              {DT_COLUMNS.slice(DT_LABEL_SPAN).map((c) => (
-                <td key={c.key} style={S.footCell}>
-                  {c.numeric ? fmtTotal(filteredSums[c.key]) : ''}
-                </td>
-              ))}
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-
-      <div style={{ paddingTop: 6, fontSize: 12, color: '#666', textAlign: 'right', fontWeight: 600 }}>
-        Showing <strong>{filteredRows.length}</strong> of <strong>{allRows.length}</strong> days
-      </div>
-
-      {openFilterCol && (
-        <DtFilterPopover
-          key={openFilterCol}
-          isDate={openFilterCol === 'dateLabel'}
-          values={openValues}
-          activeSet={excelFilters[openFilterCol]}
-          anchorEl={anchorEl}
-          onApply={(set) => applyFilter(openFilterCol, set)}
-          onClose={closeFilter}
-        />
-      )}
-    </>
-  );
-};
 
 /* ======================================================================== */
 /* =====  SUMMARY TABS: fabric composition / challan / lot-PI-LC wise  ==== */
@@ -1544,29 +1060,29 @@ const QTY_COLS = [
 ];
 
 const SUMMARY_VIEWS = {
-  fabric: {
-    tab: 'Fabric Composition Wise',
-    file: 'Yarn_Fabric_Composition_Wise',
-    columns: [textCol('fabricComposition', 'FABRIC COMPOSITION', 200), ...YARN_COLS, ...QTY_COLS],
-  },
-  challan: {
-    tab: 'Challan Wise',
-    file: 'Yarn_Challan_Wise',
-    columns: [
-      { key: 'date', label: 'DATE', width: 100, date: true },
-      textCol('challanNo', 'CHALLAN NO.', 110),
-      textCol('jobNumber', 'JOB NUMBER', 110),
-      textCol('to', 'TO', 100),
-      textCol('fabricComposition', 'FABRIC COMPOSITION', 180),
-      ...YARN_COLS,
-      ...QTY_COLS,
-    ],
-  },
-  lot: {
-    tab: 'Lot / PI / LC Wise',
-    file: 'Yarn_Lot_PI_LC_Wise',
-    columns: [...YARN_COLS, ...QTY_COLS],
-  },
+  // fabric: {
+  //   tab: 'Fabric Composition Wise',
+  //   file: 'Yarn_Fabric_Composition_Wise',
+  //   columns: [textCol('fabricComposition', 'FABRIC COMPOSITION', 200), ...YARN_COLS, ...QTY_COLS],
+  // },
+  // challan: {
+  //   tab: 'Challan Wise',
+  //   file: 'Yarn_Challan_Wise',
+  //   columns: [
+  //     { key: 'date', label: 'DATE', width: 100, date: true },
+  //     textCol('challanNo', 'CHALLAN NO.', 110),
+  //     textCol('jobNumber', 'JOB NUMBER', 110),
+  //     textCol('to', 'TO', 100),
+  //     textCol('fabricComposition', 'FABRIC COMPOSITION', 180),
+  //     ...YARN_COLS,
+  //     ...QTY_COLS,
+  //   ],
+  // },
+  // lot: {
+  //   tab: 'Lot / PI / LC Wise',
+  //   file: 'Yarn_Lot_PI_LC_Wise',
+  //   columns: [...YARN_COLS, ...QTY_COLS],
+  // },
 };
 
 // One row per unique combination of the text columns, quantities added together
@@ -2376,6 +1892,29 @@ const YarnMovementReport = () => {
             yarnDyeRows={yarnDye.rows}
             loading={loading || yarnDye.loading}
             loadError={loadError || yarnDye.error}
+            useFitHeight={useFitHeight}
+            DT_BOTTOM_GAP={DT_BOTTOM_GAP}
+            isAtOrAfterOpening={isAtOrAfterOpening}
+            DT_OPENING_DATE={DT_OPENING_DATE}
+            DT_OPENING_BALANCE={DT_OPENING_BALANCE }
+            monthLabel={monthLabel}
+            fmtDay={fmtDay}
+            DT_COLUMNS={DT_COLUMNS}
+            dtCellText={dtCellText}
+            DT_NUMERIC_KEYS={DT_NUMERIC_KEYS}
+            LINE={LINE}
+            DT_TABLE_MIN_WIDTH={DT_TABLE_MIN_WIDTH}
+            DT_SUM_ROW_H={DT_SUM_ROW_H}
+            DT_HEAD_ROW_H={DT_HEAD_ROW_H}
+            THEME={THEME}
+            DT_FOOTER_ROW_H={DT_FOOTER_ROW_H}
+            DT_QUICK_FILTERS={DT_QUICK_FILTERS}
+            ExportButton={ExportButton}
+            DT_LABEL_SPAN={DT_LABEL_SPAN}
+            fmtTotal={fmtTotal}
+            dateMatches={dateMatches}
+            DateTree={DateTree}
+            positionUnder={positionUnder}
           />
         </>
       )}

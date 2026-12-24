@@ -293,6 +293,13 @@ const parseEventTimestamp = (value) => {
   return Number.isFinite(timestamp) ? timestamp : null;
 };
 
+// Prefer an available timestamp over a date-only field so a date-only
+// deliveryDate does not hide a timed challanDate.
+const firstEventTime = (...values) => {
+  const candidates = values.map(rawEventTime).filter(Boolean);
+  return candidates.find((value) => parseEventTimestamp(value) !== null) || candidates[0] || null;
+};
+
 const toDhakaDateKey = (value) => {
   const raw = rawEventTime(value);
   if (!raw) return '';
@@ -387,7 +394,7 @@ const flattenKnitting = (apiData) => {
     const isReturn = type.includes('yarnreturn');
     if (!isDelivery && !isReturn) return; // greige received etc. are not yarn movement
 
-    const eventAt = rawEventTime(dv?.deliveryDate || dv?.challanDate || parent?.deliveryDate || parent?.challanDate);
+    const eventAt = firstEventTime(dv?.deliveryDate, dv?.challanDate, parent?.deliveryDate, parent?.challanDate);
     const eventDate = toDhakaDateKey(eventAt);
     const lines = yarnLinesOf(dv, totalQty);
     (lines || [null]).forEach((line, n) => {
@@ -461,7 +468,7 @@ const flattenYarnDye = (apiData) => {
       console.warn('Yarn dyeing deliveryType not counted:', dv?.deliveryType);
       return;
     }
-    const eventAt = rawEventTime(dv?.deliveryDate || dv?.challanDate || parent?.deliveryDate || parent?.challanDate);
+    const eventAt = firstEventTime(dv?.deliveryDate, dv?.challanDate, parent?.deliveryDate, parent?.challanDate);
     rows.push({
       eventAt,
       date: toDhakaDateKey(eventAt),

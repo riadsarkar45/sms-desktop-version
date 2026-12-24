@@ -1,7 +1,7 @@
 {
     "name": "sm-erp",
     "private": true,
-    "version": "4.8.46",
+    "version": "4.8.47",
     "type": "module",
     "scripts": {
         "dev": "vite",

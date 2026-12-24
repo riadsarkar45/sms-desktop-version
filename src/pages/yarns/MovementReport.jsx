@@ -276,6 +276,36 @@ const toDateKey = (val) => {
   return m ? m[0] : '';
 };
 
+// Keep the original event timestamp for the Daily Transaction opening cutoff.
+// Date-only values intentionally remain distinguishable: they cannot prove the
+// time of an event on the opening day.
+const rawEventTime = (value) => {
+  if (value === undefined || value === null || value === '') return null;
+  return value instanceof Date ? value.toISOString() : String(value).trim();
+};
+
+const parseEventTimestamp = (value) => {
+  const raw = rawEventTime(value);
+  if (!raw || /^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
+  // Database timestamps without an offset are treated as Bangladesh local time.
+  const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : `${raw}+06:00`;
+  const timestamp = Date.parse(normalized);
+  return Number.isFinite(timestamp) ? timestamp : null;
+};
+
+const toDhakaDateKey = (value) => {
+  const raw = rawEventTime(value);
+  if (!raw) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const timestamp = parseEventTimestamp(raw);
+  if (timestamp === null) return toDateKey(raw);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Dhaka', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date(timestamp));
+  const part = (type) => parts.find((p) => p.type === type)?.value || '';
+  return `${part('year')}-${part('month')}-${part('day')}`;
+};
+
 const pick = (...vals) => {
   for (const v of vals) {
     if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
@@ -309,7 +339,8 @@ const flattenSpinning = (apiData) => {
     return {
       ...emptyRow(),
       id: `spin-${movement.id ?? `${movement.challanNo ?? 'x'}-${movement.createdAt ?? ''}-${index}`}`,
-      date: toDateKey(movement.movementDate),
+      eventAt: rawEventTime(movement.movementDate),
+      date: toDhakaDateKey(movement.movementDate),
       challanNo: String(movement.challanNo ?? ''),
       piNo: pick(po.piNo, item.piNo, movement.piNo),
       lcNumber: pick(po.lcNo, item.lcNo, movement.lcNo),
@@ -356,6 +387,8 @@ const flattenKnitting = (apiData) => {
     const isReturn = type.includes('yarnreturn');
     if (!isDelivery && !isReturn) return; // greige received etc. are not yarn movement
 
+    const eventAt = rawEventTime(dv?.deliveryDate || dv?.challanDate || parent?.deliveryDate || parent?.challanDate);
+    const eventDate = toDhakaDateKey(eventAt);
     const lines = yarnLinesOf(dv, totalQty);
     (lines || [null]).forEach((line, n) => {
       const qty = line ? lineQty(line) : totalQty;
@@ -375,7 +408,8 @@ const flattenKnitting = (apiData) => {
       rows.push({
         ...emptyRow(),
         id: `knit-${rowId}${line ? `-${n}` : ''}`,
-        date: toDateKey(dv?.deliveryDate || dv?.challanDate || parent?.deliveryDate || parent?.challanDate),
+        eventAt,
+        date: eventDate,
         challanNo: String(dv?.challanNo ?? parent?.challanNo ?? ''),
         jobNumber: String(extractJobNo(parent) || '-'),
         color: textOf(dv?.color) || textOf(parent?.color),
@@ -427,8 +461,10 @@ const flattenYarnDye = (apiData) => {
       console.warn('Yarn dyeing deliveryType not counted:', dv?.deliveryType);
       return;
     }
+    const eventAt = rawEventTime(dv?.deliveryDate || dv?.challanDate || parent?.deliveryDate || parent?.challanDate);
     rows.push({
-      date: toDateKey(dv?.deliveryDate || dv?.challanDate || parent?.deliveryDate || parent?.challanDate),
+      eventAt,
+      date: toDhakaDateKey(eventAt),
       ydDeliveryQty: isDelivery ? qty : 0,
       ydReceivedQty: isReceived ? qty : 0,
     });
@@ -785,7 +821,22 @@ function useYarnDyeMovements() {
 
 // Opening balance of the Daily Transaction sheet (kg) and the date the sheet starts from
 const DT_OPENING_BALANCE = 0;
+const DT_OPENING_TIMESTAMP = Date.parse('2026-12-11T03:30:00+06:00');
 const DT_OPENING_DATE = '2026-12-11';
+
+const isAtOrAfterOpening = (eventAt, dateKey, source) => {
+  const timestamp = parseEventTimestamp(eventAt);
+  if (timestamp !== null) return timestamp >= DT_OPENING_TIMESTAMP;
+  if (!dateKey || dateKey < DT_OPENING_DATE) return false;
+  if (dateKey > DT_OPENING_DATE) return true;
+
+  // On the opening day, a date without a time cannot be safely classified.
+  console.warn(
+    `Daily Transaction excluded ${source} record on ${DT_OPENING_DATE}: API did not provide an event timestamp.`,
+    { eventAt, dateKey },
+  );
+  return false;
+};
 
 // First day of the week: 0 = Sunday, 1 = Monday, 6 = Saturday
 const DT_WEEK_START_DAY = 1;
@@ -1101,7 +1152,7 @@ const DailyTransactionTab = ({ movements, yarnDyeRows, loading, loadError }) => 
     };
 
     movements.forEach((m) => {
-      if (!m.date || m.date < DT_OPENING_DATE) return;
+      if (!isAtOrAfterOpening(m.eventAt, m.date, 'yarn movement')) return;
       const b = bucket(m.date);
       b.received += Number(m.yarnReceivedQty) || 0;
       b.returnSpin += Number(m.yarnReturnQty) || 0;
@@ -1109,7 +1160,7 @@ const DailyTransactionTab = ({ movements, yarnDyeRows, loading, loadError }) => 
       b.delivery += Number(m.yarnDeliveryQty) || 0;
     });
     yarnDyeRows.forEach((m) => {
-      if (!m.date || m.date < DT_OPENING_DATE) return;
+      if (!isAtOrAfterOpening(m.eventAt, m.date, 'yarn dye movement')) return;
       const b = bucket(m.date);
       b.ydDelivery += Number(m.ydDeliveryQty) || 0;
       b.ydReceived += Number(m.ydReceivedQty) || 0;

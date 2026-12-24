@@ -48,6 +48,7 @@ import {
   ShipCargoIcon,
   BanknoteArrowDownIcon,
   Plane,
+  Snowflake,
 } from "lucide-react";
 
 import UseUserRoles from "../hooks/all-users/UseUserRoles";
@@ -56,6 +57,7 @@ import { useSocket } from "../hooks/socketProvider/SocketContext";
 import Logo from "../assets/image.png";
 import { GiSewingMachine, GiSewingNeedle } from 'react-icons/gi';
 import { Spool } from "lucide";
+import Snowfall from "./effects/Snowfall";
 
 // --------------------------------------------------
 // CONSTANTS
@@ -149,6 +151,15 @@ const readSavedZoom = () => {
   }
 
   return DEFAULT_ZOOM;
+};
+
+
+const readSavedSnowfall = (key) => {
+  try {
+    return localStorage.getItem(key) === "true";
+  } catch {
+    return false;
+  }
 };
 
 const readSavedPin = () => {
@@ -333,6 +344,27 @@ export default function Sidebar() {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [accessToken, location.pathname, socket, user?.id, user?._id, user?.userId]);
+  const snowfallPreferenceKey = `sm-erp-snowfall:${String(user?.id ?? user?._id ?? user?.userId ?? "guest")}`;
+  const [isSnowfallEnabled, setIsSnowfallEnabled] = useState(() =>
+    readSavedSnowfall(snowfallPreferenceKey),
+  );
+
+  useEffect(() => {
+    setIsSnowfallEnabled(readSavedSnowfall(snowfallPreferenceKey));
+  }, [snowfallPreferenceKey]);
+
+  const handleSnowfallToggle = () => {
+    setIsSnowfallEnabled((current) => {
+      const next = !current;
+      try {
+        localStorage.setItem(snowfallPreferenceKey, String(next));
+      } catch {
+        // Keep the toggle functional even when storage is unavailable.
+      }
+      return next;
+    });
+  };
+
   const { sections = {} } = UseUserRoles() || {};
 
   console.log(sections, "lists of user permission");
@@ -1248,6 +1280,18 @@ export default function Sidebar() {
               </button>
             </div>
 
+            {/* PERSONAL SNOWFALL EFFECT */}
+            <button
+              type="button"
+              onClick={handleSnowfallToggle}
+              aria-label={isSnowfallEnabled ? "Turn snowfall off" : "Turn snowfall on"}
+              aria-pressed={isSnowfallEnabled}
+              title={isSnowfallEnabled ? "Turn snowfall off" : "Turn snowfall on"}
+              className={`rounded-lg p-2 transition-colors ${isSnowfallEnabled ? "bg-sky-50 text-sky-700 hover:bg-sky-100" : "text-slate-600 hover:bg-slate-100"}`}
+            >
+              <Snowflake size={19} />
+            </button>
+
             {/* NOTIFICATIONS */}
 
             <button
@@ -1442,6 +1486,8 @@ export default function Sidebar() {
           </div>
         </div>
       </header>
+
+      {isSnowfallEnabled && <Snowfall />}
 
       {/* ======================================
                 MOBILE NAVIGATION

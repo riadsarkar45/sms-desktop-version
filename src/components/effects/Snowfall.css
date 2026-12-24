@@ -1,0 +1,36 @@
+.sm-snowfall {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  contain: layout paint;
+}
+
+.sm-snowfall__flake {
+  position: absolute;
+  top: -12vh;
+  color: #dbeafe;
+  line-height: 1;
+  text-shadow: 0 0 7px rgba(147, 197, 253, 0.55);
+  will-change: transform;
+  animation-name: sm-snowfall-drift;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+@keyframes sm-snowfall-drift {
+  0% {
+    transform: translate3d(0, -4vh, 0) rotate(0deg);
+  }
+  100% {
+    transform: translate3d(var(--snow-drift), 116vh, 0) rotate(300deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sm-snowfall {
+    display: none;
+  }
+}

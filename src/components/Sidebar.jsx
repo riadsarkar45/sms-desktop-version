@@ -714,6 +714,11 @@ export default function Sidebar() {
 
   const productionItems = [
     {
+      label: "Planning",
+      path: "/dashboard/ie-planning",
+      icon: ChartNoAxesCombined,
+    },
+    {
       label: "Summary",
       path: "/dashboard/productionsummary",
       icon: ChartNoAxesCombined,

@@ -156,9 +156,13 @@ const readSavedZoom = () => {
 
 const readSavedSnowfall = (key) => {
   try {
-    return localStorage.getItem(key) === "true";
+    const savedPreference = localStorage.getItem(key);
+
+    // Enable snowfall by default until the user chooses a preference.
+    return savedPreference === null ? true : savedPreference === "true";
   } catch {
-    return false;
+    // Keep the default effect enabled if storage is unavailable.
+    return true;
   }
 };
 

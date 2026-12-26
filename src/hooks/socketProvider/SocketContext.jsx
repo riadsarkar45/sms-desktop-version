@@ -5,7 +5,7 @@ import { useAuth } from '../../auth/AuthContext';
 
 const SOCKET_URL =
     import.meta.env.VITE_BACKEND_URL ||
-    'https://erp-eyf7.onrender.com';
+    'https://erp-d9ea.onrender.com';
 
 
 const socket = io(SOCKET_URL, {

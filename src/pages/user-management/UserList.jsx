@@ -159,7 +159,7 @@ const UserList = () => {
                         {users.length === 0 ? (
                             <tr>
                                 <td
-                                    colSpan={9}
+                                    colSpan={10}
                                     className={`${tdBase} text-center text-gray-500 py-6`}
                                 >
                                     No users found

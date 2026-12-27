@@ -92,6 +92,15 @@ export default function VoiceCalling() {
     stopMedia();
   }, [stopMedia]);
 
+  useEffect(() => {
+    if (accessToken) return;
+    const pending = incomingRef.current;
+    const active = callRef.current;
+    if (pending && socket?.connected) socket.emit("voice:call:decline", { callId: pending.callId });
+    if (active && socket?.connected) socket.emit("voice:call:end", { callId: active.callId });
+    resetCall();
+  }, [accessToken, resetCall, socket]);
+
   const ensureMicrophone = useCallback(async () => {
     if (localStreamRef.current) return localStreamRef.current;
     if (!navigator.mediaDevices?.getUserMedia) {

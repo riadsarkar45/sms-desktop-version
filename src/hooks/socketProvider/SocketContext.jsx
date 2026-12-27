@@ -22,7 +22,7 @@ const socket = io(SOCKET_URL, {
 const SocketContext = createContext(socket);
 
 export function SocketProvider({ children }) {
-    const { user } = useAuth();
+    const { user, accessToken } = useAuth();
 
     const userId = user?.id || user?._id || user?.userId;
     const normalizedUserId = userId ? String(userId) : null;
@@ -33,13 +33,16 @@ export function SocketProvider({ children }) {
             connected: socket.connected,
         });
 
-        if (!normalizedUserId) {
+        if (!normalizedUserId || !accessToken) {
             socket.disconnect();
             return;
         }
 
+        const previousUserId = socket.auth?.userId;
         socket.auth = {
+            ...socket.auth,
             userId: normalizedUserId,
+            accessToken,
         };
 
         const onConnect = () => {
@@ -63,16 +66,19 @@ export function SocketProvider({ children }) {
         socket.on('disconnect', onDisconnect);
         socket.on('connect_error', onConnectError);
 
-        if (!socket.connected) {
-            socket.connect();
+        // Keep an active voice call alive when the short-lived JWT rotates.
+        // The refreshed token is used on the next reconnect; identity changes force reconnect.
+        if (socket.connected && previousUserId && previousUserId !== normalizedUserId) {
+            socket.disconnect();
         }
+        if (!socket.connected) socket.connect();
 
         return () => {
             socket.off('connect', onConnect);
             socket.off('disconnect', onDisconnect);
             socket.off('connect_error', onConnectError);
         };
-    }, [normalizedUserId]);
+    }, [normalizedUserId, accessToken]);
 
     return (
         <SocketContext.Provider value={socket}>

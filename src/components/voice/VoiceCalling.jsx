@@ -8,8 +8,6 @@ import {
   MicOff,
   Volume2,
   X,
-  LoaderCircle,
-  Users,
 } from "lucide-react";
 import { useAuth } from "../../auth/AuthContext";
 import { useSocket } from "../../hooks/socketProvider/SocketContext";
@@ -258,6 +256,14 @@ export default function VoiceCalling() {
   useEffect(() => {
     if (!socket || !accessToken || !currentUserId) return undefined;
 
+    const registerVoice = () => {
+      socket.timeout(8000).emit("voice:register", (timeoutError, response) => {
+        if (timeoutError || !response?.success) {
+          setError(response?.message || "Voice service authentication failed.");
+        }
+      });
+    };
+
     const onIncoming = (payload) => {
       if (callRef.current || incomingRef.current) {
         socket.emit("voice:call:decline", { callId: payload.callId });
@@ -336,6 +342,8 @@ export default function VoiceCalling() {
       }
     };
 
+    socket.on("connect", registerVoice);
+    if (socket.connected) registerVoice();
     socket.on("voice:call:incoming", onIncoming);
     socket.on("voice:call:accepted", onAccepted);
     socket.on("voice:call:signal", onSignal);
@@ -343,6 +351,7 @@ export default function VoiceCalling() {
     socket.on("voice:call:declined", onDeclined);
 
     return () => {
+      socket.off("connect", registerVoice);
       socket.off("voice:call:incoming", onIncoming);
       socket.off("voice:call:accepted", onAccepted);
       socket.off("voice:call:signal", onSignal);

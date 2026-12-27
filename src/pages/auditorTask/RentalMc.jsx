@@ -36,39 +36,11 @@ import {
   Wallet,
   X,
 } from 'lucide-react'
+import { DetailModal } from '../../components/modals/rentalMachine/DetailModal'
+import { EntryModal } from '../../components/modals/rentalMachine/EntryModal'
+import { SupplierModal } from '../../components/modals/rentalMachine/SupplierModal'
+import { MachineModal } from '../../components/modals/rentalMachine/MachineModal'
 
-// Install once:
-//   npm install react-icons exceljs jspdf jspdf-autotable
-// (exceljs / jspdf are loaded only when the user clicks Excel / PDF)
-
-// --------------------------------------------------
-// HOW THIS SCREEN WORKS  (RENTAL MACHINE CONTROL LEDGER)
-//
-//   1. MACHINE REGISTER   every rented machine: factory, supplier, machine
-//                         number, type, rent rate, received / returned date.
-//   2. DAILY USAGE        month wise, machine number wise sheet with a
-//                         TICK for every active day (like an Excel
-//                         attendance sheet). Active days x rate = rent.
-//   3. SUPPLIER BILLING   supplier wise billing summary for a month or a
-//                         year: rent, extra charge, deduction, payment and
-//                         closing balance. "Detail" shows machine wise bill.
-//   4. SUPPLIER LEDGER    running ledger of one supplier: monthly rental
-//                         bills (auto from the ticks), payments, extra
-//                         charges, deductions and the balance.
-//
-//   Billing rule
-//     Per Month rate : rate / days of the month x active days (pro rata)
-//     Per Day rate   : rate x active days
-//   A day is billed only when it is ticked. Ticks can only be put between
-//   the received date and the returned date of the machine.
-//
-// The data is kept in localStorage (this browser). To use an API, replace
-// loadStore() and the save effect in the main component.
-// --------------------------------------------------
-
-// --------------------------------------------------
-// CONSTANTS
-// --------------------------------------------------
 
 const FACTORIES = [
   {
@@ -559,20 +531,20 @@ const exportExcel = async ({
 
   sheet.columns = columns.map((column) => ({ width: column.width }))
 
-  ;[
-    { text: company, font: { bold: true, size: 16 } },
-    { text: address, font: { size: 10 } },
-    { text: title, font: { bold: true, size: 12 } },
-    { text: subtitle, font: { size: 10 } },
-  ]
-    .filter((line) => line.text)
-    .forEach((line) => {
-      const row = sheet.addRow([line.text])
+    ;[
+      { text: company, font: { bold: true, size: 16 } },
+      { text: address, font: { size: 10 } },
+      { text: title, font: { bold: true, size: 12 } },
+      { text: subtitle, font: { size: 10 } },
+    ]
+      .filter((line) => line.text)
+      .forEach((line) => {
+        const row = sheet.addRow([line.text])
 
-      sheet.mergeCells(row.number, 1, row.number, columns.length)
-      row.getCell(1).font = line.font
-      row.getCell(1).alignment = { horizontal: 'center' }
-    })
+        sheet.mergeCells(row.number, 1, row.number, columns.length)
+        row.getCell(1).font = line.font
+        row.getCell(1).alignment = { horizontal: 'center' }
+      })
 
   const header = sheet.addRow(columns.map((column) => column.header))
 
@@ -788,11 +760,10 @@ const SummaryCards = ({ cards }) => (
             </p>
 
             <p
-              className={`text-lg font-bold leading-tight truncate ${
-                card.value !== undefined && num(card.value) < 0
-                  ? 'text-red-600'
-                  : 'text-slate-800'
-              }`}
+              className={`text-lg font-bold leading-tight truncate ${card.value !== undefined && num(card.value) < 0
+                ? 'text-red-600'
+                : 'text-slate-800'
+                }`}
             >
               {value}
               {card.sub && (
@@ -896,11 +867,10 @@ const ToggleGroup = ({ options, value, onChange }) => (
       <button
         key={item.key}
         onClick={() => onChange(item.key)}
-        className={`text-sm font-semibold px-4 py-2 ${
-          value === item.key
-            ? 'bg-amber-600 text-white'
-            : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
-        }`}
+        className={`text-sm font-semibold px-4 py-2 ${value === item.key
+          ? 'bg-amber-600 text-white'
+          : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
+          }`}
       >
         {item.label}
       </button>
@@ -1169,511 +1139,14 @@ const Modal = ({ title, subtitle, onClose, footer, children, size = 'max-w-2xl' 
   )
 }
 
-const SaveFooter = ({ error, onClose, onSave, label = 'Save' }) => (
-  <>
-    <p className="text-sm font-semibold text-red-600">{error}</p>
 
-    <div className="flex items-center gap-2">
-      <button
-        onClick={onClose}
-        className="rounded-lg border border-slate-300 bg-white px-5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
-      >
-        Cancel
-      </button>
-
-      <button
-        onClick={onSave}
-        className="flex items-center gap-1.5 rounded-lg bg-amber-600 px-5 py-2 text-sm font-semibold text-white hover:bg-amber-700"
-      >
-        <Save size={15} />
-        {label}
-      </button>
-    </div>
-  </>
-)
 
 // Add / edit one rented machine
-const MachineModal = ({ machine, suppliers, machines, defaultFactory, onSave, onClose }) => {
-  const [form, setForm] = useState(() =>
-    machine
-      ? { ...machine, rate: String(machine.rate ?? '') }
-      : {
-          factory: defaultFactory,
-          supplierId: suppliers[0] ? suppliers[0].id : '',
-          machineNo: '',
-          type: '',
-          model: '',
-          rate: '',
-          rateType: 'month',
-          receiveDate: todayISO(),
-          returnDate: '',
-          note: '',
-        },
-  )
 
-  const [error, setError] = useState('')
 
-  const set = (key, value) => {
-    setError('')
-    setForm((previous) => ({ ...previous, [key]: value }))
-  }
 
-  const submit = () => {
-    const machineNo = form.machineNo.trim()
 
-    if (!form.supplierId) {
-      setError('Select the supplier. Add one with the Suppliers button first.')
-      return
-    }
 
-    if (!machineNo) {
-      setError('Enter the machine number.')
-      return
-    }
-
-    if (!form.receiveDate) {
-      setError('Select the received date.')
-      return
-    }
-
-    if (form.returnDate && form.returnDate < form.receiveDate) {
-      setError('Returned date cannot be before the received date.')
-      return
-    }
-
-    const duplicate = machines.some(
-      (item) =>
-        item.id !== form.id &&
-        item.factory === form.factory &&
-        item.supplierId === form.supplierId &&
-        item.machineNo.toLowerCase() === machineNo.toLowerCase() &&
-        !item.returnDate,
-    )
-
-    if (duplicate && !form.returnDate) {
-      setError('This machine number is already at this factory for this supplier.')
-      return
-    }
-
-    onSave({
-      ...form,
-      id: form.id || uid('m'),
-      machineNo,
-      rate: parseAmount(form.rate),
-    })
-
-    onClose()
-  }
-
-  return (
-    <Modal
-      title={machine ? 'Edit Rental Machine' : 'Add Rental Machine'}
-      onClose={onClose}
-      footer={<SaveFooter error={error} onClose={onClose} onSave={submit} />}
-    >
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field label="Factory">
-          <select
-            value={form.factory}
-            onChange={(event) => set('factory', event.target.value)}
-            className={fieldClass}
-          >
-            {FACTORIES.map((item) => (
-              <option key={item.key} value={item.key}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        <Field label="Supplier">
-          <select
-            value={form.supplierId}
-            onChange={(event) => set('supplierId', event.target.value)}
-            className={fieldClass}
-          >
-            {suppliers.length === 0 && <option value="">No supplier</option>}
-            {suppliers.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        <Field label="Machine Number">
-          <input
-            type="text"
-            value={form.machineNo}
-            onChange={(event) => set('machineNo', event.target.value)}
-            placeholder="e.g. SN-101"
-            className={fieldClass}
-          />
-        </Field>
-
-        <Field label="Machine Type">
-          <input
-            type="text"
-            list="rental-machine-types"
-            value={form.type}
-            onChange={(event) => set('type', event.target.value)}
-            placeholder="Select or type"
-            className={fieldClass}
-          />
-
-          <datalist id="rental-machine-types">
-            {MACHINE_TYPES.map((type) => (
-              <option key={type} value={type} />
-            ))}
-          </datalist>
-        </Field>
-
-        <Field label="Brand / Model">
-          <input
-            type="text"
-            value={form.model}
-            onChange={(event) => set('model', event.target.value)}
-            placeholder="e.g. Juki DDL-8700"
-            className={fieldClass}
-          />
-        </Field>
-
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Rent Rate">
-            <input
-              type="text"
-              inputMode="decimal"
-              value={form.rate}
-              onChange={(event) =>
-                set('rate', event.target.value.replace(/[^0-9.]/g, ''))
-              }
-              placeholder="0"
-              className={`${fieldClass} text-right font-mono`}
-            />
-          </Field>
-
-          <Field label="Rate Type">
-            <select
-              value={form.rateType}
-              onChange={(event) => set('rateType', event.target.value)}
-              className={fieldClass}
-            >
-              {RATE_TYPES.map((item) => (
-                <option key={item.key} value={item.key}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-
-        <Field label="Received Date (rent starts)">
-          <input
-            type="date"
-            value={form.receiveDate}
-            onChange={(event) => set('receiveDate', event.target.value)}
-            className={fieldClass}
-          />
-        </Field>
-
-        <Field label="Returned Date (leave empty if still here)">
-          <input
-            type="date"
-            value={form.returnDate}
-            onChange={(event) => set('returnDate', event.target.value)}
-            className={fieldClass}
-          />
-        </Field>
-
-        <Field label="Note" className="sm:col-span-2">
-          <input
-            type="text"
-            value={form.note}
-            onChange={(event) => set('note', event.target.value)}
-            placeholder="Optional"
-            className={fieldClass}
-          />
-        </Field>
-      </div>
-    </Modal>
-  )
-}
-
-// Add / edit / delete suppliers
-const SupplierModal = ({ suppliers, isUsed, onSave, onDelete, onClose }) => {
-  const blank = { id: '', name: '', phone: '', address: '' }
-
-  const [form, setForm] = useState(blank)
-  const [error, setError] = useState('')
-
-  const set = (key, value) => {
-    setError('')
-    setForm((previous) => ({ ...previous, [key]: value }))
-  }
-
-  const submit = () => {
-    const name = form.name.trim()
-
-    if (!name) {
-      setError('Enter the supplier name.')
-      return
-    }
-
-    if (
-      suppliers.some(
-        (item) => item.id !== form.id && item.name.toLowerCase() === name.toLowerCase(),
-      )
-    ) {
-      setError('This supplier already exists.')
-      return
-    }
-
-    onSave({ ...form, id: form.id || uid('s'), name })
-    setForm(blank)
-  }
-
-  return (
-    <Modal title="Suppliers" onClose={onClose} size="max-w-3xl">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Field label="Supplier Name">
-          <input
-            type="text"
-            value={form.name}
-            onChange={(event) => set('name', event.target.value)}
-            className={fieldClass}
-          />
-        </Field>
-
-        <Field label="Phone">
-          <input
-            type="text"
-            value={form.phone}
-            onChange={(event) => set('phone', event.target.value)}
-            className={fieldClass}
-          />
-        </Field>
-
-        <Field label="Address">
-          <input
-            type="text"
-            value={form.address}
-            onChange={(event) => set('address', event.target.value)}
-            className={fieldClass}
-          />
-        </Field>
-      </div>
-
-      <div className="mt-3 flex items-center justify-between gap-2">
-        <p className="text-sm font-semibold text-red-600">{error}</p>
-
-        <div className="flex gap-2">
-          {form.id && (
-            <button
-              onClick={() => setForm(blank)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
-            >
-              Cancel Edit
-            </button>
-          )}
-
-          <button
-            onClick={submit}
-            className="flex items-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700"
-          >
-            {form.id ? <Save size={15} /> : <Plus size={15} />}
-            {form.id ? 'Update Supplier' : 'Add Supplier'}
-          </button>
-        </div>
-      </div>
-
-      <table className="mt-4 w-full border border-slate-300 text-[12px]">
-        <thead>
-          <tr className="bg-slate-100 text-left">
-            <th className="border-b border-slate-300 px-3 py-2">Supplier</th>
-            <th className="border-b border-slate-300 px-3 py-2">Phone</th>
-            <th className="border-b border-slate-300 px-3 py-2">Address</th>
-            <th className="w-24 border-b border-slate-300 px-3 py-2 text-center">Action</th>
-          </tr>
-        </thead>
-
-        <tbody>
-          {suppliers.length === 0 && <EmptyRow colSpan={4} text="No supplier yet." />}
-
-          {suppliers.map((item) => (
-            <tr key={item.id} className="hover:bg-amber-50/50">
-              <td className="border-b border-slate-200 px-3 py-1.5 font-semibold">{item.name}</td>
-              <td className="border-b border-slate-200 px-3 py-1.5">{item.phone}</td>
-              <td className="border-b border-slate-200 px-3 py-1.5">{item.address}</td>
-              <td className="border-b border-slate-200 px-3 py-1.5">
-                <div className="flex items-center justify-center gap-1">
-                  <button
-                    onClick={() => setForm({ ...item })}
-                    className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-blue-600"
-                    aria-label={`Edit ${item.name}`}
-                    title="Edit"
-                  >
-                    <Pencil size={14} />
-                  </button>
-
-                  <button
-                    onClick={() => onDelete(item.id)}
-                    disabled={isUsed(item.id)}
-                    className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent"
-                    aria-label={`Delete ${item.name}`}
-                    title={isUsed(item.id) ? 'Used by machines or entries' : 'Delete'}
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </Modal>
-  )
-}
-
-// Add / edit one ledger entry (payment, extra charge, deduction, opening)
-const EntryModal = ({ entry, suppliers, defaultSupplier, defaultFactory, onSave, onClose }) => {
-  const [form, setForm] = useState(() =>
-    entry
-      ? { ...entry, amount: String(entry.amount ?? '') }
-      : {
-          factory: defaultFactory,
-          supplierId: defaultSupplier || (suppliers[0] ? suppliers[0].id : ''),
-          date: todayISO(),
-          type: 'payment',
-          amount: '',
-          ref: '',
-          remarks: '',
-        },
-  )
-
-  const [error, setError] = useState('')
-
-  const set = (key, value) => {
-    setError('')
-    setForm((previous) => ({ ...previous, [key]: value }))
-  }
-
-  const submit = () => {
-    if (!form.supplierId) {
-      setError('Select the supplier.')
-      return
-    }
-
-    if (!form.date) {
-      setError('Select the date.')
-      return
-    }
-
-    if (parseAmount(form.amount) <= 0) {
-      setError('Enter an amount greater than zero.')
-      return
-    }
-
-    onSave({
-      ...form,
-      id: form.id || uid('e'),
-      amount: parseAmount(form.amount),
-    })
-
-    onClose()
-  }
-
-  return (
-    <Modal
-      title={entry ? 'Edit Ledger Entry' : 'Add Ledger Entry'}
-      onClose={onClose}
-      footer={<SaveFooter error={error} onClose={onClose} onSave={submit} />}
-    >
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field label="Supplier">
-          <select
-            value={form.supplierId}
-            onChange={(event) => set('supplierId', event.target.value)}
-            className={fieldClass}
-          >
-            {suppliers.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        <Field label="Factory">
-          <select
-            value={form.factory}
-            onChange={(event) => set('factory', event.target.value)}
-            className={fieldClass}
-          >
-            {FACTORIES.map((item) => (
-              <option key={item.key} value={item.key}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        <Field label="Entry Type">
-          <select
-            value={form.type}
-            onChange={(event) => set('type', event.target.value)}
-            className={fieldClass}
-          >
-            {ENTRY_TYPES.map((item) => (
-              <option key={item.key} value={item.key}>
-                {item.label}
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        <Field label="Date">
-          <input
-            type="date"
-            value={form.date}
-            onChange={(event) => set('date', event.target.value)}
-            className={fieldClass}
-          />
-        </Field>
-
-        <Field label="Amount">
-          <input
-            type="text"
-            inputMode="decimal"
-            value={form.amount}
-            onChange={(event) =>
-              set('amount', event.target.value.replace(/[^0-9.]/g, ''))
-            }
-            placeholder="0"
-            className={`${fieldClass} text-right font-mono`}
-          />
-        </Field>
-
-        <Field label="Voucher / Cheque No">
-          <input
-            type="text"
-            value={form.ref}
-            onChange={(event) => set('ref', event.target.value)}
-            className={fieldClass}
-          />
-        </Field>
-
-        <Field label="Remarks" className="sm:col-span-2">
-          <input
-            type="text"
-            value={form.remarks}
-            onChange={(event) => set('remarks', event.target.value)}
-            className={fieldClass}
-          />
-        </Field>
-      </div>
-    </Modal>
-  )
-}
 
 // --------------------------------------------------
 // 1. MACHINE REGISTER
@@ -1840,11 +1313,10 @@ const RegisterView = ({
                 <td className={`${tdClass} text-center`}>{fmtDate(machine.returnDate)}</td>
                 <td className={`${tdClass} text-center`}>
                   <span
-                    className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                      machine.returnDate
-                        ? 'bg-slate-100 text-slate-500'
-                        : 'bg-emerald-100 text-emerald-700'
-                    }`}
+                    className={`inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${machine.returnDate
+                      ? 'bg-slate-100 text-slate-500'
+                      : 'bg-emerald-100 text-emerald-700'
+                      }`}
                   >
                     {machine.returnDate ? 'Returned' : 'At Factory'}
                   </span>
@@ -2135,13 +1607,12 @@ const UsageView = ({
                   <th
                     key={day}
                     title={dayISO(month, day)}
-                    className={`${thClass} px-0 ${
-                      day === todayDay
-                        ? '!bg-amber-200'
-                        : friday
-                          ? '!bg-red-100 text-red-700'
-                          : ''
-                    }`}
+                    className={`${thClass} px-0 ${day === todayDay
+                      ? '!bg-amber-200'
+                      : friday
+                        ? '!bg-red-100 text-red-700'
+                        : ''
+                      }`}
                   >
                     <div>{day}</div>
                     <div className="text-[9px] font-semibold opacity-70">
@@ -2209,9 +1680,8 @@ const UsageView = ({
                   return (
                     <td
                       key={day}
-                      className={`border-b border-r border-slate-200 p-0 ${
-                        on ? 'bg-emerald-50' : friday ? 'bg-red-50/60' : ''
-                      }`}
+                      className={`border-b border-r border-slate-200 p-0 ${on ? 'bg-emerald-50' : friday ? 'bg-red-50/60' : ''
+                        }`}
                     >
                       <button
                         onClick={() => onToggle(row.machine.id, month, day)}
@@ -2575,158 +2045,7 @@ const BillingView = ({
   )
 }
 
-// machine wise bill of one supplier (opened by the Detail button)
-const DetailModal = ({ store, supplierId, from, to, period, keys, scopeHeader, scopeName, onClose }) => {
-  const { exporting, error: exportError, run } = useExporter()
 
-  const supplier = store.suppliers.find((item) => item.id === supplierId)
-
-  const months = useMemo(() => {
-    const list = []
-    let current = from
-
-    while (current <= to && list.length < 600) {
-      list.push(current)
-      current = ymAdd(current, 1)
-    }
-
-    return list
-  }, [from, to])
-
-  const rows = useMemo(
-    () => machineRows(store, supplierId, keys, months),
-    [store, supplierId, keys, months],
-  )
-
-  const statement = useMemo(
-    () => statementOf(buildMovements(store, supplierId, keys), from, to),
-    [store, supplierId, keys, from, to],
-  )
-
-  const totalDays = rows.reduce((sum, row) => sum + row.days, 0)
-  const totalAmount = rows.reduce((sum, row) => sum + row.amount, 0)
-
-  const exportTable = () => ({
-    ...scopeHeader,
-    title: `RENTAL BILL - ${supplier.name.toUpperCase()}`,
-    subtitle: `${scopeName}  |  ${period}`,
-    sheetName: 'Machine Wise Bill',
-    landscape: false,
-    fileName: `Rental_Bill_${fileSafe(supplier.name)}_${from}_to_${to}`,
-    columns: [
-      { header: 'SL', width: 6, align: 'center', pdfWidth: 9 },
-      { header: 'MACHINE NO', width: 14, pdfWidth: 24 },
-      { header: 'FACTORY', width: 12, pdfWidth: 22 },
-      { header: 'TYPE', width: 26, pdfWidth: 44 },
-      { header: 'RATE', width: 12, align: 'right', pdfWidth: 22 },
-      { header: 'ACTIVE DAYS', width: 12, fmt: 'money', pdfWidth: 22 },
-      { header: 'AMOUNT', width: 14, fmt: 'money' },
-    ],
-    rows: [
-      ...rows.map((row, index) => ({
-        cells: [
-          index + 1,
-          row.machine.machineNo,
-          FACTORY_MAP[row.machine.factory].short,
-          row.machine.type,
-          rateText(row.machine),
-          row.days,
-          row.amount,
-        ],
-      })),
-      { cells: ['', 'TOTAL RENT', '', '', '', totalDays, totalAmount], bold: true, shade: true },
-      { cells: ['', 'Extra Charge', '', '', '', '', statement.charge || null] },
-      { cells: ['', 'Deduction', '', '', '', '', statement.deduction ? -statement.deduction : null] },
-      { cells: ['', 'NET BILL', '', '', '', '', statement.net], bold: true, shade: true },
-      { cells: ['', 'Previous Balance', '', '', '', '', statement.prev || null] },
-      { cells: ['', 'Payment', '', '', '', '', statement.payment ? -statement.payment : null] },
-      { cells: ['', 'CLOSING BALANCE', '', '', '', '', statement.closing], bold: true, shade: true },
-    ],
-  })
-
-  const line = (label, value, bold) => (
-    <div className={`flex justify-between gap-6 py-0.5 ${bold ? 'border-t border-slate-300 font-bold' : ''}`}>
-      <span>{label}</span>
-      <span className={`font-mono ${amountColor(value)}`}>{fmtMoney(value)}</span>
-    </div>
-  )
-
-  return (
-    <Modal
-      title={`Machine Wise Bill - ${supplier ? supplier.name : ''}`}
-      subtitle={`${scopeName} | ${period}`}
-      onClose={onClose}
-      size="max-w-4xl"
-      footer={
-        <>
-          <p className="text-sm font-semibold text-red-600">{exportError}</p>
-
-          <div className="flex items-center gap-2">
-            <ExportButtons
-              busy={exporting}
-              disabled={rows.length === 0}
-              onExcel={() => run('excel', () => exportExcel(exportTable()))}
-              onPdf={() => run('pdf', () => exportPdf(exportTable()))}
-            />
-
-            <button
-              onClick={onClose}
-              className="rounded-lg border border-slate-300 bg-white px-5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
-            >
-              Close
-            </button>
-          </div>
-        </>
-      }
-    >
-      <table className="w-full border border-slate-300 text-[12px]">
-        <thead>
-          <tr className="bg-slate-100">
-            {['SL', 'Machine No', 'Factory', 'Type', 'Rate', 'Active Days', 'Amount'].map((label) => (
-              <th key={label} className="border-b border-r border-slate-300 px-2 py-2 text-center text-[11px] font-bold uppercase last:border-r-0">
-                {label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-
-        <tbody>
-          {rows.length === 0 && <EmptyRow colSpan={7} text="No active day in this period." />}
-
-          {rows.map((row, index) => (
-            <tr key={row.machine.id} className="hover:bg-amber-50/50">
-              <td className="border-b border-r border-slate-200 px-2 py-1.5 text-center text-slate-500">{index + 1}</td>
-              <td className="border-b border-r border-slate-200 px-2 py-1.5 font-bold text-blue-700">{row.machine.machineNo}</td>
-              <td className="border-b border-r border-slate-200 px-2 py-1.5">{FACTORY_MAP[row.machine.factory].short}</td>
-              <td className="border-b border-r border-slate-200 px-2 py-1.5">{row.machine.type}</td>
-              <td className="border-b border-r border-slate-200 px-2 py-1.5 text-right font-mono">{rateText(row.machine)}</td>
-              <td className="border-b border-r border-slate-200 px-2 py-1.5 text-center font-mono">{row.days}</td>
-              <td className="border-b border-slate-200 px-2 py-1.5 text-right font-mono font-semibold">{fmtMoney(row.amount)}</td>
-            </tr>
-          ))}
-        </tbody>
-
-        <tfoot>
-          <tr className="bg-slate-100 font-bold">
-            <td colSpan={5} className="border-t-2 border-slate-400 px-2 py-2">Total Rent</td>
-            <td className="border-t-2 border-slate-400 px-2 py-2 text-center font-mono">{totalDays}</td>
-            <td className="border-t-2 border-slate-400 px-2 py-2 text-right font-mono">{fmtMoney(totalAmount)}</td>
-          </tr>
-        </tfoot>
-      </table>
-
-      <div className="ml-auto mt-4 w-full max-w-xs text-sm text-slate-700">
-        {line('Total Rent', statement.rent)}
-        {line('Extra Charge', statement.charge)}
-        {line('Deduction', -statement.deduction)}
-        {line('Net Bill', statement.net, true)}
-        {line('Previous Balance', statement.prev)}
-        {line('Payment', -statement.payment)}
-        {line('Closing Balance', statement.closing, true)}
-      </div>
-    </Modal>
-  )
-}
 
 // --------------------------------------------------
 // 4. SUPPLIER LEDGER (running balance)
@@ -3218,11 +2537,10 @@ const RentalMc = () => {
           key={item.key}
           onClick={() => setFactory(item.key)}
           aria-pressed={factory === item.key}
-          className={`flex items-center justify-center gap-1.5 text-sm font-semibold px-3 py-1.5 rounded-lg transition ${
-            factory === item.key
-              ? 'bg-amber-600 text-white shadow-sm'
-              : 'text-slate-600 hover:bg-white hover:text-slate-900'
-          }`}
+          className={`flex items-center justify-center gap-1.5 text-sm font-semibold px-3 py-1.5 rounded-lg transition ${factory === item.key
+            ? 'bg-amber-600 text-white shadow-sm'
+            : 'text-slate-600 hover:bg-white hover:text-slate-900'
+            }`}
         >
           <Building2 size={15} className="shrink-0" />
           <span className="truncate">{item.name}</span>
@@ -3263,11 +2581,10 @@ const RentalMc = () => {
             <button
               key={item.key}
               onClick={() => setTab(item.key)}
-              className={`flex items-center gap-1.5 text-sm font-semibold px-4 py-1.5 -mb-px border-b-2 transition whitespace-nowrap ${
-                active
-                  ? 'border-amber-600 text-amber-700'
-                  : 'border-transparent text-slate-500 hover:text-slate-800'
-              }`}
+              className={`flex items-center gap-1.5 text-sm font-semibold px-4 py-1.5 -mb-px border-b-2 transition whitespace-nowrap ${active
+                ? 'border-amber-600 text-amber-700'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
             >
               <Icon size={15} />
               {item.label}
@@ -3326,16 +2643,27 @@ const RentalMc = () => {
           defaultFactory={factory === 'all' ? DEFAULT_FACTORY : factory}
           onSave={handleSaveMachine}
           onClose={closeModal}
+          Field={Field}
+          Modal={Modal}
+          todayISO={todayISO}
+          fieldClass={fieldClass}
+          FACTORIES={FACTORIES}
+          MACHINE_TYPES={MACHINE_TYPES}
+          RATE_TYPES={RATE_TYPES}
+
         />
       )}
 
       {modal && modal.type === 'suppliers' && (
         <SupplierModal
+          fieldClass={fieldClass}
           suppliers={store.suppliers}
           isUsed={supplierUsed}
           onSave={handleSaveSupplier}
           onDelete={handleDeleteSupplier}
           onClose={closeModal}
+          Modal={Modal}
+          Field={Field}
         />
       )}
 

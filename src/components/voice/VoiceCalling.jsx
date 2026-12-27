@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Phone,
-  PhoneCall,
   PhoneIncoming,
   PhoneOff,
   Mic,
@@ -28,14 +27,12 @@ const formatDuration = (seconds) => {
 export default function VoiceCalling() {
   const socket = useSocket();
   const { user, accessToken } = useAuth();
-  const { allUsers = [], isLoading, refreshUsers } = UseAllUsers();
+  const { allUsers = [] } = UseAllUsers();
 
-  const [isOpen, setIsOpen] = useState(false);
   const [incomingCall, setIncomingCall] = useState(null);
   const [activeCall, setActiveCall] = useState(null);
   const [isMuted, setIsMuted] = useState(false);
   const [error, setError] = useState("");
-  const [search, setSearch] = useState("");
   const [duration, setDuration] = useState(0);
   const [isStarting, setIsStarting] = useState(false);
 
@@ -48,22 +45,6 @@ export default function VoiceCalling() {
   const iceServersRef = useRef(STUN_FALLBACK);
   const pendingCandidatesRef = useRef([]);
 
-  useEffect(() => {
-    if (currentUserId) refreshUsers();
-  }, [currentUserId]);
-
-  const employees = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return (Array.isArray(allUsers) ? allUsers : [])
-      .filter((employee) => employee && employee.isActive !== false)
-      .filter((employee) => getId(employee) && getId(employee) !== currentUserId)
-      .filter((employee) => {
-        if (!query) return true;
-        return [employee.name, employee.designation, employee.workingStation]
-          .filter(Boolean)
-          .some((value) => String(value).toLowerCase().includes(query));
-      });
-  }, [allUsers, currentUserId, search]);
 
   const stopMedia = useCallback(() => {
     if (peerRef.current) {
@@ -181,6 +162,7 @@ export default function VoiceCalling() {
     setIsStarting(true);
     try {
       await ensureMicrophone();
+      localStorage.setItem("sm-erp-voice-auto-answer", "true");
       iceServersRef.current = await loadVoiceConfig();
       socket.timeout(10000).emit("voice:call:start", { toUserId: getId(employee) }, (timeoutError, response) => {
         setIsStarting(false);
@@ -277,14 +259,49 @@ export default function VoiceCalling() {
       });
     };
 
-    const onIncoming = (payload) => {
+    const onIncoming = async (payload) => {
       if (callRef.current || incomingRef.current) {
         socket.emit("voice:call:decline", { callId: payload.callId });
         return;
       }
+
       incomingRef.current = payload;
-      setIncomingCall(payload);
       setError("");
+
+      // A successful first outgoing call records the user's microphone/auto-answer consent.
+      // If permission has not yet been granted, fall back to an explicit Accept prompt.
+      if (localStorage.getItem("sm-erp-voice-auto-answer") === "true") {
+        try {
+          await ensureMicrophone();
+          iceServersRef.current = await loadVoiceConfig();
+          socket.timeout(8000).emit("voice:call:accept", { callId: payload.callId }, (timeoutError, response) => {
+            if (timeoutError || !response?.success) {
+              stopMedia();
+              incomingRef.current = null;
+              setIncomingCall(null);
+              setError(response?.message || "This incoming call is no longer available.");
+              return;
+            }
+
+            const nextCall = {
+              callId: payload.callId,
+              peerId: String(payload.caller.id),
+              peerName: payload.caller.name,
+              direction: "incoming",
+              status: "connecting",
+            };
+            callRef.current = nextCall;
+            incomingRef.current = null;
+            setIncomingCall(null);
+            setActiveCall(nextCall);
+          });
+          return;
+        } catch (permissionError) {
+          setError("Microphone permission is required. Accept this call to grant access, then future calls can be answered automatically.");
+        }
+      }
+
+      setIncomingCall(payload);
     };
 
     const onAccepted = async (payload) => {
@@ -371,7 +388,7 @@ export default function VoiceCalling() {
       socket.off("voice:call:ended", onEnded);
       socket.off("voice:call:declined", onDeclined);
     };
-  }, [accessToken, createPeerConnection, currentUserId, emitSignal, resetCall, socket]);
+  }, [accessToken, createPeerConnection, currentUserId, emitSignal, ensureMicrophone, loadVoiceConfig, resetCall, socket, stopMedia]);
 
   useEffect(() => {
     if (!activeCall) return undefined;
@@ -399,59 +416,7 @@ export default function VoiceCalling() {
   return (
     <>
       <audio ref={remoteAudioRef} autoPlay playsInline />
-      <button
-        type="button"
-        onClick={() => setIsOpen((value) => !value)}
-        title="SM ERP voice calling"
-        className="fixed bottom-6 right-24 z-[80] flex h-12 w-12 items-center justify-center rounded-full bg-emerald-600 text-white shadow-xl transition hover:bg-emerald-700"
-      >
-        <PhoneCall size={20} />
-      </button>
-
-      {isOpen && !activeCall && (
-        <section className="fixed bottom-20 right-6 z-[90] flex w-[340px] max-w-[calc(100vw-32px)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-          <header className="flex items-center justify-between bg-slate-900 px-4 py-3 text-white">
-            <div>
-              <p className="text-sm font-semibold">SM ERP Voice</p>
-              <p className="text-[11px] text-slate-300">Call an online employee</p>
-            </div>
-            <button onClick={() => setIsOpen(false)} className="rounded-lg p-1 hover:bg-white/10" aria-label="Close voice panel"><X size={18} /></button>
-          </header>
-          <div className="p-3">
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search employee..."
-              className="mb-3 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-emerald-500"
-            />
-            <div className="max-h-72 space-y-1 overflow-y-auto">
-              {isLoading && <p className="p-3 text-center text-xs text-slate-500">Loading employees...</p>}
-              {!isLoading && employees.length === 0 && <p className="p-3 text-center text-xs text-slate-500">No employees found.</p>}
-              {employees.map((employee) => (
-                <div key={getId(employee)} className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-slate-50">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-sm font-semibold text-slate-700">
-                    {(employee.name || "U").slice(0, 1).toUpperCase()}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium text-slate-800">{employee.name || "Employee"}</p>
-                    <p className="truncate text-[11px] text-slate-500">{employee.designation || employee.workingStation || "SM ERP user"}</p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={isStarting || !socket?.connected}
-                    onClick={() => startCall(employee)}
-                    title="Start voice call"
-                    className="rounded-full bg-emerald-50 p-2 text-emerald-700 hover:bg-emerald-100 disabled:opacity-40"
-                  >
-                    <Phone size={16} />
-                  </button>
-                </div>
-              ))}
-            </div>
-            <p className="mt-2 text-[10px] text-slate-400">Calls require both employees to be signed in to SM ERP Desktop.</p>
-          </div>
-        </section>
-      )}
+      <audio ref={remoteAudioRef} autoPlay playsInline />
 
       {incomingCall && !activeCall && (
         <section className="fixed right-6 top-6 z-[100] w-[340px] max-w-[calc(100vw-32px)] rounded-2xl border border-emerald-200 bg-white p-4 shadow-2xl">

@@ -190,6 +190,19 @@ export default function VoiceCalling() {
     }
   }, [accessToken, ensureMicrophone, isStarting, loadVoiceConfig, socket, stopMedia]);
 
+  useEffect(() => {
+    const handleCallRequest = (event) => {
+      const requestedUserId = String(event.detail?.userId ?? "");
+      const employee = (Array.isArray(allUsers) ? allUsers : []).find(
+        (item) => getId(item) === requestedUserId && item.isActive !== false
+      );
+      if (employee) startCall(employee);
+    };
+
+    window.addEventListener("sm-erp:voice-call", handleCallRequest);
+    return () => window.removeEventListener("sm-erp:voice-call", handleCallRequest);
+  }, [allUsers, startCall]);
+
   const acceptCall = useCallback(async () => {
     const invitation = incomingRef.current;
     if (!invitation) return;
@@ -207,6 +220,7 @@ export default function VoiceCalling() {
           return;
         }
 
+        localStorage.setItem("sm-erp-voice-auto-answer", "true");
         const nextCall = {
           callId: invitation.callId,
           peerId: String(invitation.caller.id),

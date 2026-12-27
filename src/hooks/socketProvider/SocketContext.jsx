@@ -38,7 +38,9 @@ export function SocketProvider({ children }) {
             return;
         }
 
+        const previousUserId = socket.auth?.userId;
         socket.auth = {
+            ...socket.auth,
             userId: normalizedUserId,
             accessToken,
         };
@@ -64,9 +66,12 @@ export function SocketProvider({ children }) {
         socket.on('disconnect', onDisconnect);
         socket.on('connect_error', onConnectError);
 
-        // Refresh the authenticated handshake whenever the short-lived JWT rotates.
-        socket.disconnect();
-        socket.connect();
+        // Keep an active voice call alive when the short-lived JWT rotates.
+        // The refreshed token is used on the next reconnect; identity changes force reconnect.
+        if (socket.connected && previousUserId && previousUserId !== normalizedUserId) {
+            socket.disconnect();
+        }
+        if (!socket.connected) socket.connect();
 
         return () => {
             socket.off('connect', onConnect);

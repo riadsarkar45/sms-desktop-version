@@ -8,7 +8,7 @@ import WorkOrderPreviewModal from "./WorkOrderPreviewModal";
 // If your delivery type names are different, only change the names in this list.
 const DELIVERY_KEYS = {
     delivered: ["YarnDeliveryForYarnDye"],
-    returned: ["YarnReturn", "YarnReturnReceived"],
+    returned: ["YarnReturnFromYarnDye", "YarnReturn", "YarnReturnReceived"],
     received: ["YarnReceivedFromYarnDye", "GreyReceived", "YarnReceived"],
     finishReceived: ["FinishReceived"],
     finishReturn: ["FinishReturn"],
@@ -57,6 +57,12 @@ const YarnDyeOrders = ({
     const openPreview = (e, job, wo) => {
         e.stopPropagation();
         if (!wo) return;
+        // same modal as Dyeing Order (opened by the parent)
+        if (handlePreview) {
+            handlePreview({ job, wo });
+            return;
+        }
+        // fallback when the parent does not pass handlePreview
         setPreviewKey({ jobNo: job?.jobNo, woId: wo.id });
     };
 
@@ -441,26 +447,28 @@ const YarnDyeOrders = ({
                             {isFirstOfWo && (
                                 <td style={stickyTd(0, isHovered)} rowSpan={woRowSpan}>
                                     {wo ? (
-                                        <>
+                                        <div className="flex flex-col items-center justify-center gap-2 px-2 py-2">
                                             <button
                                                 type="button"
                                                 onClick={(e) => openPreview(e, job, wo)}
-                                                className="bg-slate-500 mb-3 rounded-md mx-auto flex items-center justify-center gap-2 px-2 py-1 text-sm font-medium text-white hover:text-blue-800 cursor-pointer"
+                                                className="flex w-full items-center justify-center gap-2 rounded-md bg-slate-600 px-3 py-1.5 text-sm font-medium text-white transition hover:bg-slate-700"
                                                 title="Preview work order"
                                             >
-                                                Preview
-                                                <Eye size={16} />
+                                                Preview <Eye size={16} />
                                             </button>
+
                                             <button
                                                 type="button"
-                                                onClick={() => handleReviseWorkOrder(wo.id)}
-                                                className="mx-auto bg-yellow-300 flex items-center rounded-md justify-center gap-2 px-2 py-1 text-sm font-medium text-yellow-600 hover:text-blue-800 cursor-pointer"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    handleReviseWorkOrder?.(wo.id);
+                                                }}
+                                                className="flex w-full items-center justify-center gap-2 rounded-md bg-yellow-400 px-3 py-1.5 text-sm font-medium text-yellow-900 transition hover:bg-yellow-500"
                                                 title="Revise work order"
                                             >
-                                                Revise
-                                                <Edit size={16} />
+                                                Revise <Edit size={16} />
                                             </button>
-                                        </>
+                                        </div>
                                     ) : (
                                         <div className={cellPad}>-</div>
                                     )}
@@ -903,16 +911,18 @@ const YarnDyeOrders = ({
             </tfoot>
 
             {/* WORK ORDER PREVIEW MODAL */}
-            {previewTarget && (
-                <WorkOrderPreviewModal
-                    data={previewTarget}
-                    orderType="yarnDyeingOrder"
-                    revisionCount={
-                        getRevisionCount ? getRevisionCount(previewTarget.wo) : 0
-                    }
-                    onClose={closePreview}
-                />
-            )}
+            {previewTarget &&
+                createPortal(
+                    <WorkOrderPreviewModal
+                        data={previewTarget}
+                        orderType="yarnDyeingOrder"
+                        revisionCount={
+                            getRevisionCount ? getRevisionCount(previewTarget.wo) : 0
+                        }
+                        onClose={closePreview}
+                    />,
+                    document.body
+                )}
 
             {/* CANCELLATION TOOLTIP (portal: a <div> is not valid inside a table) */}
             {hoveredCancellation &&

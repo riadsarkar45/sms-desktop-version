@@ -66,7 +66,7 @@ const COLUMNS = [
   { key: 'returnFromKnitting', label: 'Return Received Qty (Knitting)', width: 145, numeric: true },
   { key: 'deliveryForYd', label: 'Yarn Delivery Qty (Yarn Dye)', width: 140, numeric: true },
   { key: 'returnFromYd', label: 'Return Received Qty (Yarn Dye)', width: 145, numeric: true },
-  { key: 'physicalBalance', label: 'Total Physical Stock', width: 145, numeric: true },
+  { key: 'physicalBalance', label: 'Raw Yarn Stock', width: 145, numeric: true },
 ]
 
 const REMARKS_WIDTH = 170
@@ -106,6 +106,68 @@ const getZoomScale = (el) => {
   return scale > 0.2 && scale < 5 ? scale : 1
 }
 // ===== END AUTO-FIT LAYOUT CONFIG =====
+
+// --------------------------------------------------
+// DYED YARN IN STORE
+// Finish Received from Y/D - Delivery to Knitting, from the same
+// start time and APIs as the Yarn Dyed Stock page
+// --------------------------------------------------
+
+const DYE_MOVEMENT_URL = '/api/challan-movement/yarnDyeingOrder'
+const DYE_STOCK_URL = '/api/total/yd-stock'
+const DYE_START_TIME = Date.parse('2026-12-11T09:30:00+06:00')
+
+// A date saved without a clock time (or as 00:00 UTC) counts for the whole day
+const NO_TIME = /^\d{4}-\d{2}-\d{2}([T ]00:00(:00(\.0+)?)?(Z|\+00:00)?)?$/
+
+const sinceDyeStart = (value) => {
+  const text = String(value || '')
+
+  if (NO_TIME.test(text)) return text.slice(0, 10) >= '2026-12-11'
+
+  // a time without a zone is read as Bangladesh time
+  const local = /T| \d/.test(text) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(text)
+
+  return Date.parse(local ? `${text}+06:00` : text) >= DYE_START_TIME
+}
+
+const sumDeliveries = (records, type) =>
+  records
+    .flatMap((record) => record.deliveries || [])
+    .filter((d) => d.deliveryType === type && sinceDyeStart(d.deliveryDate))
+    .reduce((total, d) => total + (Number(d.deliveryQty) || 0), 0)
+
+const loadDyedStock = async (axios) => {
+  const loadMovement = async () => {
+    const all = []
+    let cursor = null
+
+    do {
+      const res = await axios.get(
+        DYE_MOVEMENT_URL,
+        cursor ? { params: { cursor } } : {},
+      )
+      all.push(...(res.data?.data || []))
+      cursor = res.data?.hasMore ? res.data.nextCursor : null
+    } while (cursor)
+
+    return all
+  }
+
+  const [movement, stockRes] = await Promise.all([
+    loadMovement(),
+    axios.get(DYE_STOCK_URL),
+  ])
+
+  const stockList = Array.isArray(stockRes.data)
+    ? stockRes.data
+    : stockRes.data?.data || []
+
+  return (
+    sumDeliveries(movement, 'Finish Received') -
+    sumDeliveries(stockList, 'Yarn Delivery')
+  )
+}
 
 // --------------------------------------------------
 // HELPERS
@@ -216,6 +278,8 @@ const rowKey = (row) =>
     row.lot,
     row.yarnCount,
     row.batchNo,
+    row.supplierName,
+    row.composition,
   ])
 
 // --------------------------------------------------
@@ -352,7 +416,7 @@ const ColumnFilterDropdown = ({
   }
 
   const formatDisplay = (value) =>
-    column.numeric ? fmt(value) : String(value)
+    column.numeric ? fmt(value) : String(value) || '(Blank)'
 
   return (
     <div
@@ -472,6 +536,10 @@ const StockStatus = () => {
   const [summaryLoading, setSummaryLoading] = useState(true)
   const [summaryError, setSummaryError] = useState('')
 
+  // Dyed yarn in store (null = loading or failed)
+  const [dyedStock, setDyedStock] = useState(null)
+  const [dyedError, setDyedError] = useState('')
+
   // ===== AUTO-FIT (screen size) refs / state =====
   const topRef = useRef(null) // everything above the table
   const scrollContainerRef = useRef(null) // the scrolling table box
@@ -549,8 +617,26 @@ const StockStatus = () => {
       }
     }
 
+    const fetchDyed = async () => {
+      try {
+        setDyedStock(null)
+        setDyedError('')
+
+        const value = await loadDyedStock(axiosSecure)
+
+        if (!cancelled) setDyedStock(value)
+      } catch (error) {
+        if (!cancelled) {
+          setDyedError(
+            error?.response?.data?.message || 'Failed to load dyed yarn stock.',
+          )
+        }
+      }
+    }
+
     fetchSummary()
     fetchTable()
+    fetchDyed()
 
     return () => {
       cancelled = true
@@ -723,7 +809,7 @@ const StockStatus = () => {
       data.forEach((row) => {
         const value = row[column.key]
 
-        if (value !== undefined && value !== null && value !== '') {
+        if (value !== undefined && value !== null) {
           values.add(value)
         }
       })
@@ -991,10 +1077,28 @@ const StockStatus = () => {
     },
     {
       key: 'physicalBalance',
-      label: 'Total Physical Stock',
+      label: 'Raw Yarn Stock',
       icon: Scale,
       color: 'teal',
       value: summaryValues.physicalBalance,
+    },
+    {
+      key: 'dyedStock',
+      label: 'Dyed Yarn Stock',
+      icon: Package,
+      color: 'purple',
+      value: dyedStock,
+      loading: dyedStock === null && !dyedError,
+      unavailable: dyedStock === null,
+    },
+    {
+      key: 'totalStoreStock',
+      label: 'Total Store Stock',
+      icon: Scale,
+      color: 'emerald',
+      value: summaryValues.physicalBalance + num(dyedStock),
+      loading: dyedStock === null && !dyedError,
+      unavailable: dyedStock === null || !stockSummary,
     },
   ]
 
@@ -1046,7 +1150,7 @@ const StockStatus = () => {
           <button
             type="button"
             onClick={() => setRefreshKey((key) => key + 1)}
-            disabled={summaryLoading || tableLoading}
+            disabled={summaryLoading || tableLoading || (dyedStock === null && !dyedError)}
             title="Refresh yarn stock data"
             className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
@@ -1066,8 +1170,15 @@ const StockStatus = () => {
           </div>
         )}
 
+        {dyedError && (
+          <div className="mb-3 flex items-center gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+            <AlertCircle size={16} />
+            {dyedError}
+          </div>
+        )}
+
         {/* SUMMARY CARDS */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-2 mb-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-11 gap-2 mb-3">
           {summaryCards.map((card) => {
             const Icon = card.icon
 
@@ -1087,11 +1198,11 @@ const StockStatus = () => {
                     {card.label}
                   </p>
 
-                  {summaryLoading ? (
+                  {summaryLoading || card.loading ? (
                     <div className="h-5 w-16 bg-slate-200 rounded animate-pulse" />
                   ) : (
                     <p className="text-sm font-bold text-slate-800 leading-tight">
-                      {fmt(card.value)}
+                      {card.unavailable ? '—' : fmt(card.value)}
                     </p>
                   )}
 

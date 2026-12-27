@@ -219,8 +219,8 @@ const applyInventoryChange = (item, field, value, inventory = []) => {
       const yarnCount = counts.includes(next.yarnCount)
         ? next.yarnCount
         : counts.length === 1
-        ? counts[0]
-        : "";
+          ? counts[0]
+          : "";
       next.yarnCount = yarnCount;
       next.piNo = pickPiForPair(inventory, value, yarnCount, next.piNo);
     }
@@ -449,10 +449,11 @@ const syncDefaultLots = (rows, orderType, noLotsForRow) => {
   if (!orderType) return rows;
   const compact = Boolean(getRules(orderType).compact);
   return rows.map((row) => {
-    const [fixed] =
-      !compact && noLotsForRow(row)
-        ? fillDefaultLotValues([row], orderType)
-        : clearDefaultLotValues([row]);
+    const useDefault =
+      !compact && (orderType === "knittingOrder" || noLotsForRow(row));
+    const [fixed] = useDefault
+      ? fillDefaultLotValues([row], orderType)
+      : clearDefaultLotValues([row]);
     return fixed;
   });
 };
@@ -513,22 +514,31 @@ const applyPrefillToRows = (rows, prefill, orderType) => {
         merged.set(key, entry);
       });
       const lots = [...merged.values()].map((line) =>
-        fromYd
+
+         fromYd && !isDefaultItem(line)
           ? defaultLot({
-              ydBatch: str(line.lotNo),
-              yarnCount: str(line.yarnCount),
-              yarnComposition: compositionForLine(line),
-              workOrderQty: qtyText(line.qty),
-              prefilled: true,
-            })
+            ydBatch: str(line.lotNo),
+            lotNo: str(line.lotNo),
+            piNo: str(line.piNo),
+            yarnCount: str(line.yarnCount),
+          })
+        
+        // fromYd
+        //   ? defaultLot({
+        //     ydBatch: str(line.lotNo),
+        //     yarnCount: str(line.yarnCount),
+        //     yarnComposition: compositionForLine(line),
+        //     workOrderQty: qtyText(line.qty),
+        //     prefilled: true,
+        //   })
           : defaultLot({
-              lotNo: str(line.lotNo),
-              yarnCount: str(line.yarnCount),
-              yarnComposition: compositionForLine(line),
-              piNo: piForLine(line),
-              workOrderQty: qtyText(line.qty),
-              prefilled: true,
-            })
+            lotNo: str(line.lotNo),
+            yarnCount: str(line.yarnCount),
+            yarnComposition: compositionForLine(line),
+            piNo: piForLine(line),
+            workOrderQty: qtyText(line.qty),
+            prefilled: true,
+          })
       );
       return lots.length ? { ...row, lots } : row;
     }
@@ -615,22 +625,22 @@ const buildRowsFromStyle = (style) => {
   return initialRows.length
     ? initialRows
     : [{
-        id: Date.now(),
-        composition: "",
-        color: "",
-        orderQty: "",
-        finishRequiredQty: "",
-        finishDia: "",
-        processLoss: "",
-        additional: "",
-        unitPrice: "",
-        stichLength: "",
-        machineDia: "",
-        pkg: "",
-        shadePercent: "",
-        lots: [defaultLot()],
-        yarnColors: [defaultYarnColor()],
-      }];
+      id: Date.now(),
+      composition: "",
+      color: "",
+      orderQty: "",
+      finishRequiredQty: "",
+      finishDia: "",
+      processLoss: "",
+      additional: "",
+      unitPrice: "",
+      stichLength: "",
+      machineDia: "",
+      pkg: "",
+      shadePercent: "",
+      lots: [defaultLot()],
+      yarnColors: [defaultYarnColor()],
+    }];
 };
 const SectionCard = ({
   icon: Icon,
@@ -690,8 +700,8 @@ const JobLotSelect = ({
           {loading
             ? "Loading..."
             : shownOptions.length === 0
-            ? emptyText
-            : placeholder}
+              ? emptyText
+              : placeholder}
         </option>
         {shownOptions.map((option) => (
           <option key={option} value={option}>
@@ -806,20 +816,21 @@ const LotCountPiFields = ({
     ydCounts.length > 0 && lotCounts.length > 0
       ? ydCounts.filter((count) => lotCounts.includes(count))
       : ydCounts.length > 0
-      ? ydCounts
-      : lotCounts.length > 0
-      ? lotCounts
-      : getAllCounts(stock);
-  if ((noLots || item.lotNo === DEFAULT_LOT) && !lotOptions.includes(DEFAULT_LOT)) {
+        ? ydCounts
+        : lotCounts.length > 0
+          ? lotCounts
+          : getAllCounts(stock);
+  // Knitting lines without a Y/D batch can always choose the default lot
+  const allowDefault = noLots || (showYdBatch && !hasYd);
+  if ((allowDefault || item.lotNo === DEFAULT_LOT) && !lotOptions.includes(DEFAULT_LOT)) {
     lotOptions = [...lotOptions, DEFAULT_LOT];
   }
   if (
-    (noLots || item.yarnCount === DEFAULT_COUNT) &&
+    (allowDefault || item.yarnCount === DEFAULT_COUNT) &&
     !countOptions.includes(DEFAULT_COUNT)
   ) {
     countOptions = [...countOptions, DEFAULT_COUNT];
-  }
-  if (item.lotNo && !lotOptions.includes(item.lotNo)) {
+  } if (item.lotNo && !lotOptions.includes(item.lotNo)) {
     lotOptions = [...lotOptions, item.lotNo];
   }
   if (item.yarnCount && !countOptions.includes(item.yarnCount)) {
@@ -828,22 +839,22 @@ const LotCountPiFields = ({
   const lotCompositionOptions = isDefault
     ? []
     : getCompositionOptions(stock, {
-        lotNo: item.lotNo,
-        yarnCount: item.yarnCount,
-        piNo: item.piNo,
-      });
+      lotNo: item.lotNo,
+      yarnCount: item.yarnCount,
+      piNo: item.piNo,
+    });
   const ydCompositionOptions = hasYd
     ? getYdCompositions(ydLots, item.ydBatch, item.yarnCount)
     : [];
   const baseCompositionOptions = hasYd && item.lotNo && item.lotNo !== DEFAULT_LOT
     ? ydCompositionOptions.filter((composition) => lotCompositionOptions.includes(composition))
     : hasYd
-    ? ydCompositionOptions
-    : lotCompositionOptions;
+      ? ydCompositionOptions
+      : lotCompositionOptions;
   const compositionOptions =
     !isDefault &&
-    item.yarnComposition &&
-    !baseCompositionOptions.includes(item.yarnComposition)
+      item.yarnComposition &&
+      !baseCompositionOptions.includes(item.yarnComposition)
       ? [...baseCompositionOptions, item.yarnComposition]
       : baseCompositionOptions;
   const compositionIsRequired = compositionRequired(item, inventory, ydLots);
@@ -859,17 +870,17 @@ const LotCountPiFields = ({
     ? []
     : pairInStock.length > 0
       ? pairEntries.map((entry) => ({
-          piNo: entry.piNo,
-          totalQuantity: entry.totalQuantity,
-        }))
+        piNo: entry.piNo,
+        totalQuantity: entry.totalQuantity,
+      }))
       : getAllPis(stock).map((piNo) => ({
-          piNo,
-          totalQuantity: null,
-        }));
+        piNo,
+        totalQuantity: null,
+      }));
   const piOptions =
     !isDefault &&
-    item.piNo &&
-    !basePiOptions.some((entry) => entry.piNo === item.piNo)
+      item.piNo &&
+      !basePiOptions.some((entry) => entry.piNo === item.piNo)
       ? [...basePiOptions, { piNo: item.piNo, totalQuantity: null }]
       : basePiOptions;
   const hasFullKey = Boolean(
@@ -947,8 +958,8 @@ const LotCountPiFields = ({
               {ydBatchLoading
                 ? "Loading..."
                 : ydOptions.length === 0
-                ? "N/A"
-                : "Select Y/D batch"}
+                  ? "N/A"
+                  : "Select Y/D batch"}
             </option>
             {ydOptions.map((batch) => (
               <option key={batch} value={batch}>
@@ -1003,10 +1014,10 @@ const LotCountPiFields = ({
               {loading
                 ? "Loading..."
                 : compositionOptions.length === 0
-                ? isFiltered
-                  ? "N/A"
-                  : "No composition found"
-                : "Select composition"}
+                  ? isFiltered
+                    ? "N/A"
+                    : "No composition found"
+                  : "Select composition"}
             </option>
             {compositionOptions.map((composition) => (
               <option key={composition} value={composition}>
@@ -1039,8 +1050,8 @@ const LotCountPiFields = ({
               {hasYd
                 ? "Not needed for Y/D batch"
                 : piOptions.length === 0 && isFiltered
-                ? "N/A"
-                : "Select PI No"}
+                  ? "N/A"
+                  : "Select PI No"}
             </option>
             {piOptions.map((entry) => (
               <option key={entry.piNo} value={entry.piNo}>
@@ -1603,14 +1614,28 @@ const NewOrder = () => {
         if (!isMounted) return;
         const body = response.data ?? {};
         const isCompactType = Boolean(getRules(orderType).compact);
-        setLotsAndCounts(normalizeStock(body.data));
+        const allStock = normalizeStock(body.data);
+        const stockKey = (e) => inventoryKey(e.piNo, e.lotNo, e.yarnCount);
         const baseRows = toList(body.baseRows)
-          .map((item) => ({
-            id: Number(item?.styleRequirementRowId),
-            type: item?.baseOrderType ?? null,
-            lots: normalizeStock(item?.lots),
-          }))
+          .map((item) => {
+            const baseLots = normalizeStock(item?.lots);
+            const used = new Set(baseLots.map(stockKey));
+            const others =
+              orderType === "knittingOrder" &&
+                item?.baseOrderType === "yarnDyeingOrder"
+                ? allStock
+                  .filter((e) => !used.has(stockKey(e)))
+                  .map((e) => ({ ...e, shared: true }))
+                : [];
+            return {
+              id: Number(item?.styleRequirementRowId),
+              type: item?.baseOrderType ?? null,
+              lots: [...baseLots, ...others],
+            };
+          })
           .filter((item) => Number.isFinite(item.id));
+
+
         setBaseStockByRow(
           Object.fromEntries(baseRows.map((item) => [item.id, item.lots]))
         );
@@ -2264,7 +2289,11 @@ const NewOrder = () => {
             ...row,
             lots: [
               ...(row.lots ?? []),
-              defaultLot(noLotsForRow(row) ? DEFAULT_LINE_INIT : {}),
+              defaultLot(
+                orderType === "knittingOrder" || noLotsForRow(row)
+                  ? DEFAULT_LINE_INIT
+                  : {}
+              ),
             ],
           }
           : row
@@ -2305,20 +2334,23 @@ const NewOrder = () => {
     const rowYd = getRowYdLots(targetRow);
     const updateLot = (lot) => {
       if (field === "ydBatch") {
-        if (!value) return { ...lot, ydBatch: "", yarnComposition: "" };
+        const base = isDefaultItem(lot)
+          ? { ...lot, lotNo: "", yarnCount: "", piNo: "" }
+          : lot;
+        if (!value) return { ...base, ydBatch: "", yarnComposition: "" };
         const counts = getYdCounts(rowYd, value);
-        const yarnCount = counts.includes(lot.yarnCount)
-          ? lot.yarnCount
+        const yarnCount = counts.includes(base.yarnCount)
+          ? base.yarnCount
           : counts.length === 1
             ? counts[0]
             : "";
         const compositions = getYdCompositions(rowYd, value, yarnCount);
         return {
-          ...lot,
+          ...base,
           ydBatch: value,
           yarnCount,
-          yarnComposition: compositions.includes(lot.yarnComposition)
-            ? lot.yarnComposition
+          yarnComposition: compositions.includes(base.yarnComposition)
+            ? base.yarnComposition
             : compositions.length === 1
               ? compositions[0]
               : "",
@@ -2506,8 +2538,12 @@ const NewOrder = () => {
     const isYD = orderType === "yarnDyeingOrder";
     const isCompact = Boolean(rules.compact);
     const requestedByBucket = new Map();
+
     const addRequested = (piNo, lotNo, yarnCount, qty, scope, inventory) => {
-      const key = inventoryKey(piNo, lotNo, yarnCount, scope);
+      const shared = inventory.find(
+        (e) => e.piNo === piNo && e.lotNo === lotNo && e.yarnCount === yarnCount
+      )?.shared;
+      const key = inventoryKey(piNo, lotNo, yarnCount, shared ? "stock" : scope);
       const current = requestedByBucket.get(key) ?? {
         piNo,
         lotNo,
@@ -2518,6 +2554,8 @@ const NewOrder = () => {
       current.requestedQty += qty;
       requestedByBucket.set(key, current);
     };
+
+
     const requestedByYd = new Map();
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];

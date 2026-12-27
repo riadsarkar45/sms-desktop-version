@@ -449,6 +449,7 @@ const flattenKnitting = (apiData) => {
     } else if (item.challanNo !== undefined && item.challanNo !== null) {
       addRow(item, item, `${i}`, item.id != null ? `p${item.id}` : `x${i}`);
     }
+    
   });
   return rows;
 };
@@ -470,12 +471,14 @@ const flattenYarnDye = (apiData) => {
       return;
     }
     const eventAt = firstEventTime(dv?.deliveryDate, dv?.challanDate, parent?.deliveryDate, parent?.challanDate);
-    rows.push({
+       rows.push({
       eventAt,
       date: toDhakaDateKey(eventAt),
       ydDeliveryQty: isDelivery ? qty : 0,
       ydReceivedQty: isReceived ? qty : 0,
+      finishQty: type === 'finishreceived' ? qty : 0,
     });
+    
   };
 
   apiData.forEach((item) => {
@@ -833,22 +836,7 @@ function useYarnDyeMovements() {
 
 // Opening balance of the Daily Transaction sheet (kg) and the date the sheet starts from
 const DT_OPENING_BALANCE = 0;
-const DT_OPENING_TIMESTAMP = Date.parse('2026-12-11T03:30:00+06:00');
 const DT_OPENING_DATE = '2026-12-11';
-
-const isAtOrAfterOpening = (eventAt, dateKey, source) => {
-  const timestamp = parseEventTimestamp(eventAt);
-  if (timestamp !== null) return timestamp >= DT_OPENING_TIMESTAMP;
-  if (!dateKey || dateKey < DT_OPENING_DATE) return false;
-  if (dateKey > DT_OPENING_DATE) return true;
-
-  // On the opening day, a date without a time cannot be safely classified.
-  console.warn(
-    `Daily Transaction excluded ${source} record on ${DT_OPENING_DATE}: API did not provide an event timestamp.`,
-    { eventAt, dateKey },
-  );
-  return false;
-};
 
 // First day of the week: 0 = Sunday, 1 = Monday, 6 = Saturday
 const DT_WEEK_START_DAY = 1;
@@ -866,9 +854,11 @@ const DT_COLUMNS = [
   { key: 'returnKnit', label: 'RETURN FROM KNITTING FACTORY QTY', width: 140, bg: '#FFD966', numeric: true },
   { key: 'delivery', label: 'YARN DELIVERY KNITTING QTY', width: 130, bg: '#ED7D31', numeric: true },
   { key: 'ydDelivery', label: 'YARN DELIVERY TO YARN DYED QTY', width: 140, bg: '#ED7D31', numeric: true },
-  { key: 'ydReceived', label: 'RECEIVED FROM YARN DYED FACTORY QTY', width: 150, bg: '#00B050', numeric: true },
+  //  { key: 'ydReceived', label: 'RECEIVED FROM YARN DYED FACTORY QTY', width: 150, bg: '#00B050', numeric: true },
+  { key: 'finishWeight', label: 'DAILY YARN DYED RCVD FINISH WEIGHT', width: 130, bg: '#00B050', numeric: true },  
   { key: 'physical', label: 'PHYSICAL YARN QTY', width: 130, bg: '#FFFF00', numeric: true },
   { key: 'remarks', label: 'REMARKS', width: 200, bg: '#FFD966' },
+ 
 ];
 
 const DT_NUMERIC_KEYS = DT_COLUMNS.filter((c) => c.numeric).map((c) => c.key);
@@ -1894,7 +1884,6 @@ const YarnMovementReport = () => {
             loadError={loadError || yarnDye.error}
             useFitHeight={useFitHeight}
             DT_BOTTOM_GAP={DT_BOTTOM_GAP}
-            isAtOrAfterOpening={isAtOrAfterOpening}
             DT_OPENING_DATE={DT_OPENING_DATE}
             DT_OPENING_BALANCE={DT_OPENING_BALANCE }
             monthLabel={monthLabel}

@@ -9,6 +9,26 @@ const remarksStore = { draft: {}, saved: {} };
 const pad = (n) => String(n).padStart(2, "0");
 const dayKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
+// Same start date and time as Yarn Dyed Stock (Bangladesh)
+const START_TIME = Date.parse("2026-12-11T09:30:00+06:00");
+const START_DAY = dayKey(new Date(START_TIME));
+
+// A time without a zone is read as Bangladesh time
+const timeOf = (value) => {
+    if (value instanceof Date || typeof value === "number") return Number(value);
+    const text = String(value || "");
+    const local = /T| \d/.test(text) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(text);
+    return Date.parse(local ? `${text}+06:00` : text);
+};
+const getDayKey = (value) => {
+    const d = value ? new Date(value) : null;
+    return d && !Number.isNaN(d.getTime()) ? dayKey(d) : "";
+};
+// Used only for yarn dye entries. Days after the start day always count; on the start day the time must be 9:30 AM or later
+// A date saved without a clock time (or as 00:00 UTC) cannot be checked against 9:30, so the whole day counts
+const NO_TIME = /^\d{4}-\d{2}-\d{2}([T ]00:00(:00(\.0+)?)?(Z|\+00:00)?)?$/;
+const countsFromStart = (day, stamp) => day > START_DAY || (day === START_DAY && (NO_TIME.test(String(stamp)) || timeOf(stamp) >= START_TIME));
+
 const quickRange = (key, from, to) => {
     const t = new Date();
     const y = t.getFullYear(), m = t.getMonth(), d = t.getDate();
@@ -27,7 +47,7 @@ const quickRange = (key, from, to) => {
 
 const lineText = (l) => [l.supplierName, `Lot ${l.lot}`, l.yarnCount, l.composition, l.batchNo && `Batch ${l.batchNo}`].filter(Boolean).join("  |  ");
 
-export const DailyTransactionTab = ({ DateTree, DT_OPENING_BALANCE, dateMatches, positionUnder, ExportButton, exportExcel, DT_LABEL_SPAN, fmtTotal, LINE, DT_HEAD_ROW_H, THEME, DT_FOOTER_ROW_H, DT_QUICK_FILTERS, DT_TABLE_MIN_WIDTH, DT_SUM_ROW_H, DT_COLUMNS, dtCellText, DT_NUMERIC_KEYS, fmtDay, monthLabel, useFitHeight, DT_BOTTOM_GAP, DT_OPENING_DATE, loading, loadError }) => {
+export const DailyTransactionTab = ({ yarnDyeRows = [], DT_OPENING_DATE, DateTree, DT_OPENING_BALANCE, dateMatches, positionUnder, ExportButton, exportExcel, DT_LABEL_SPAN, fmtTotal, LINE, DT_HEAD_ROW_H, THEME, DT_FOOTER_ROW_H, DT_QUICK_FILTERS, DT_TABLE_MIN_WIDTH, DT_SUM_ROW_H, DT_COLUMNS, dtCellText, DT_NUMERIC_KEYS, fmtDay, monthLabel, useFitHeight, DT_BOTTOM_GAP, loading, loadError }) => {
     const axiosPrivate = useAxiosPrivate();
     const [stock, setStock] = useState([]);
     const [fetching, setFetching] = useState(true);
@@ -62,7 +82,7 @@ export const DailyTransactionTab = ({ DateTree, DT_OPENING_BALANCE, dateMatches,
     const allRows = useMemo(() => {
         const map = new Map();
         const bucket = (date) => {
-            if (!map.has(date)) map.set(date, { date, received: 0, returnSpin: 0, returnKnit: 0, delivery: 0, ydDelivery: 0, ydReceived: 0, lines: new Map() });
+            if (!map.has(date)) map.set(date, { date, received: 0, returnSpin: 0, returnKnit: 0, delivery: 0, ydDelivery: 0, ydReceived: 0, finishWeight: 0, lines: new Map() });
             return map.get(date);
         };
         // every date from the opening date to today, even with no movement
@@ -73,17 +93,25 @@ export const DailyTransactionTab = ({ DateTree, DT_OPENING_BALANCE, dateMatches,
             const col = HISTORY_COL[String(h.type).toLowerCase().replace(/[\s_-]+/g, "")];
             const qty = Number(h.qty) || 0;
             if (!col || !qty) return;
+            // the 9:30 AM start applies only to yarn dye; spinning and knitting entries are all counted
+            if ((col === "ydDelivery" || col === "ydReceived") && !countsFromStart(getDayKey(h.date), h.eventAt || h.createdAt || h.date)) return;
             const b = bucket(h.date);
             b[col] += qty;
             if (!b.lines.has(i)) b.lines.set(i, { ...s, id: i, received: 0, returnSpin: 0, returnKnit: 0, delivery: 0, ydDelivery: 0, ydReceived: 0 });
             b.lines.get(i)[col] += qty;
         }));
+        // date-wise Finish Received from the yarn dyeing challans
+        yarnDyeRows.forEach((y) => {
+            const day = getDayKey(y.date);
+            if (!y.finishQty || !countsFromStart(day, y.eventAt || y.date)) return;
+            bucket(day).finishWeight += Number(y.finishQty) || 0;
+        });
         let running = DT_OPENING_BALANCE;
         return [...map.values()].sort((a, b) => a.date.localeCompare(b.date)).map((r, i) => {
-            running += r.received - r.returnSpin + r.returnKnit - r.delivery - r.ydDelivery + r.ydReceived;
+            running += r.received - r.returnSpin + r.returnKnit - r.delivery - r.ydDelivery + r.ydReceived + r.finishWeight;
             return { ...r, lines: [...r.lines.values()], slNo: i + 1, month: monthLabel(r.date), dateLabel: fmtDay(r.date), opening: i === 0 ? DT_OPENING_BALANCE : 0, physical: running, remarks: remarks[r.date] || "" };
         });
-    }, [stock, remarks, DT_OPENING_BALANCE, DT_OPENING_DATE]);
+    }, [stock, yarnDyeRows, remarks, DT_OPENING_BALANCE, DT_OPENING_DATE]);
 
     const range = quickRange(quick, custom.from, custom.to);
     const query = search.trim().toLowerCase();
@@ -96,7 +124,7 @@ export const DailyTransactionTab = ({ DateTree, DT_OPENING_BALANCE, dateMatches,
     const sums = (list) => {
         const out = Object.fromEntries(DT_NUMERIC_KEYS.map((k) => [k, list.reduce((s, r) => s + (Number(r[k]) || 0), 0)]));
         const first = list[0], last = list[list.length - 1];
-        out.opening = first ? first.physical - first.received + first.returnSpin - first.returnKnit + first.delivery + first.ydDelivery - first.ydReceived : 0;
+        out.opening = first ? first.physical - first.received + first.returnSpin - first.returnKnit + first.delivery + first.ydDelivery - first.ydReceived - first.finishWeight : 0;
         out.physical = last ? last.physical : 0;
         return out;
     };

@@ -10,6 +10,10 @@ const DELIVERY_TYPES = [
 
 const FINISH_RECEIVED = "Finish Received";
 
+// Saved as "Grey Received" (the backend's ALLOWED_TYPES must include it)
+const GREY_RECEIVED = "Grey Received";
+const GREY_RECEIVED_LABEL = "Grey Received";
+
 const todayStr = () => {
   const d = new Date();
   return new Date(d.getTime() - d.getTimezoneOffset() * 60000)
@@ -135,13 +139,13 @@ const computeDeliveryTotals = (deliveries = [], workOrderQty = 0) => {
   let totalDelivery = 0;
   let totalReturn = 0;
 
+  // only yarn delivery and yarn return change the pending quantity
   for (const delivery of deliveries) {
-    const type = String(delivery?.deliveryType || "").toLowerCase();
     const qty = Number(delivery?.deliveryQty ?? delivery?.qty ?? 0) || 0;
 
-    if (type.includes("return")) {
+    if (delivery?.deliveryType === "Yarn Return From Yarn Dye") {
       totalReturn += qty;
-    } else if (type.includes("delivery") || type.includes("received")) {
+    } else if (delivery?.deliveryType === "Yarn Delivery For Yarn Dye") {
       totalDelivery += qty;
     }
   }
@@ -183,6 +187,12 @@ const YarnDeliveryModal = ({
   const totalWorkOrderQty = rows.reduce(
     (sum, row) => sum + row.workOrderQty,
     0
+  );
+
+  // header totals: sum of every yarn color
+  const jobTotals = computeDeliveryTotals(
+    rows.flatMap((row) => row.deliveries),
+    totalWorkOrderQty
   );
 
   const groupList = useMemo(() => {
@@ -272,6 +282,11 @@ const YarnDeliveryModal = ({
       return { error: `Please enter Batch No for ${label}` };
     }
 
+    const greyQty = Number(values.greyQty);
+    if (isFinishReceived && (!Number.isFinite(greyQty) || greyQty <= 0)) {
+      return { error: `Please enter a valid Grey Received Quantity for ${label}` };
+    }
+
     const receiveOrReturn = isReceiveOrReturnType(values.deliveryType);
     const toFactory = String(
       values.toFactory ?? (receiveOrReturn ? "" : row.factoryName)
@@ -293,7 +308,13 @@ const YarnDeliveryModal = ({
         challanNo,
         // batchNo is only sent for Finish Received
         ...(isFinishReceived ? { batchNo } : {}),
-        deliveries: [{ deliveryType: values.deliveryType, qty }],
+        // Finish Received also sends a second entry for Grey Received
+        deliveries: [
+          { deliveryType: values.deliveryType, qty },
+          ...(isFinishReceived
+            ? [{ deliveryType: GREY_RECEIVED, qty: greyQty }]
+            : []),
+        ],
       },
     };
   };
@@ -349,22 +370,22 @@ const YarnDeliveryModal = ({
 
       const list = Array.isArray(data?.errors) && data.errors.length > 0
         ? data.errors.map((e) => {
-            const label = labelByYarn.get(String(e.yarnId));
-            return {
-              type: "error",
-              title: label
-                ? `${label}${e.deliveryType ? ` — ${e.deliveryType}` : ""}`
-                : e.title || "Error",
-              message: e.message || e.msg || e.error || "Validation failed",
-            };
-          })
+          const label = labelByYarn.get(String(e.yarnId));
+          return {
+            type: "error",
+            title: label
+              ? `${label}${e.deliveryType ? ` — ${e.deliveryType}` : ""}`
+              : e.title || "Error",
+            message: e.message || e.msg || e.error || "Validation failed",
+          };
+        })
         : [
-            {
-              type: "error",
-              title: "Error",
-              message: data?.message || "Something went wrong. Nothing was saved.",
-            },
-          ];
+          {
+            type: "error",
+            title: "Error",
+            message: data?.message || "Something went wrong. Nothing was saved.",
+          },
+        ];
 
       setMessages(list);
     } finally {
@@ -383,9 +404,9 @@ const YarnDeliveryModal = ({
         }
       }}
     >
-      <div className="flex flex-col w-full max-w-6xl max-h-[92vh] bg-white rounded-xl shadow-2xl border border-gray-200 overflow-hidden">
+      <div className="flex flex-col w-full max-w-6xl max-h-[85vh] bg-white rounded-xl shadow-2xl border border-gray-200 overflow-hidden">
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100 bg-white">
+        <div className="flex items-center justify-between px-4 py-2.5 border-b border-gray-100 bg-white">
           <div>
             <h2 className="text-base font-bold text-slate-800">
               Yarn Dyeing Delivery
@@ -406,29 +427,34 @@ const YarnDeliveryModal = ({
         </div>
 
         {/* Info Strip */}
-        <div className="grid grid-cols-3 border-b border-gray-100 bg-slate-50">
+        <div className="grid grid-cols-2 md:grid-cols-4 border-b border-gray-100 bg-slate-50">
           {[
             { label: "Buyer", value: styleReq.buyerName || "—", accent: true },
             { label: "Work Order Qty", value: formatKg(totalWorkOrderQty) },
-            { label: "Process Loss", pill: `${styleReq.processLoss || 0}%` },
+            {
+              label: "Total Delivered Qty",
+              value: formatKg(jobTotals.totalDelivery),
+              color: "text-green-600",
+              note: jobTotals.totalReturn > 0 ? `Returned: ${formatKg(jobTotals.totalReturn)}` : "",
+            },
+            {
+              label: jobTotals.remaining < 0 ? "Excess Delivery" : "Pending For Delivery",
+              value: formatKg(Math.abs(jobTotals.remaining)),
+              color: jobTotals.remaining < 0 ? "text-red-600" : "text-blue-600",
+            },
           ].map((item, index) => (
-            <div key={index} className="px-4 py-3 border-r border-gray-100">
+            <div key={index} className="px-4 py-2 border-r border-gray-100">
               <span className="block mb-1 text-[9px] font-semibold tracking-wider uppercase text-gray-400">
                 {item.label}
               </span>
-
-              {item.pill ? (
-                <span className="inline-flex items-center gap-1 bg-amber-50 border border-amber-200 text-amber-800 text-[10px] font-semibold px-2.5 py-0.5 rounded-full">
-                  ⚠ {item.pill}
-                </span>
-              ) : (
-                <span
-                  className={`font-semibold text-sm ${
-                    item.accent ? "text-indigo-500" : "text-slate-800"
+              <span
+                className={`font-semibold text-sm ${item.accent ? "text-indigo-500" : item.color || "text-slate-800"
                   }`}
-                >
-                  {item.value}
-                </span>
+              >
+                {item.value}
+              </span>
+              {item.note && (
+                <span className="block text-[10px] text-gray-400">{item.note}</span>
               )}
             </div>
           ))}
@@ -465,11 +491,10 @@ const YarnDeliveryModal = ({
             {messages.map((m, index) => (
               <div
                 key={index}
-                className={`${
-                  m.type === "success"
+                className={`${m.type === "success"
                     ? "bg-green-100 border border-green-300 text-green-700"
                     : "bg-red-100 border border-red-300 text-red-700"
-                } p-3 rounded-md mt-2 flex items-center gap-3`}
+                  } p-3 rounded-md mt-2 flex items-center gap-3`}
               >
                 {m.type === "success" ? (
                   <Check className="w-5 h-5 shrink-0" />
@@ -519,7 +544,7 @@ const YarnDeliveryModal = ({
                 {group.rows.map((row) => {
                   const aggregated = aggregateDeliveries(row.deliveries);
 
-                  const { remaining } = computeDeliveryTotals(
+                  const { remaining, totalDelivery } = computeDeliveryTotals(
                     row.deliveries,
                     row.workOrderQty
                   );
@@ -545,9 +570,8 @@ const YarnDeliveryModal = ({
                   return (
                     <div
                       key={row.id}
-                      className={`flex flex-col px-5 py-4 gap-3 ${
-                        isRowOpen ? "bg-green-50" : "bg-white"
-                      }`}
+                      className={`flex flex-col px-4 py-3 gap-2 ${isRowOpen ? "bg-green-50" : "bg-white"
+                        }`}
                     >
                       {/* Row Chips */}
                       <div className="flex items-center gap-3 flex-wrap">
@@ -567,19 +591,22 @@ const YarnDeliveryModal = ({
                           {formatKg(row.workOrderQty)} work order qty
                         </span>
 
+                        <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full border bg-green-50 text-green-600 border-green-200">
+                          {formatKg(totalDelivery)} delivered
+                        </span>
+
                         {row.workOrderQty > 0 && (
                           <span
-                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-                              remaining > 0
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${remaining > 0
                                 ? "bg-blue-50 text-blue-600 border-blue-200"
                                 : remaining < 0
                                   ? "bg-red-50 text-red-600 border-red-200"
                                   : "bg-green-50 text-green-600 border-green-200"
-                            }`}
+                              }`}
                           >
                             {formatKg(Math.abs(remaining))}{" "}
                             {remaining > 0
-                              ? "remaining"
+                              ? "pending"
                               : remaining < 0
                                 ? "excess"
                                 : "fulfilled"}
@@ -607,7 +634,7 @@ const YarnDeliveryModal = ({
                               className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-3 py-1.5"
                             >
                               <span className="text-[9px] font-semibold uppercase tracking-wider text-slate-400">
-                                {type}
+                                {type === GREY_RECEIVED ? GREY_RECEIVED_LABEL : type}
                               </span>
                               <span className="text-[11px] font-bold text-slate-700">
                                 {formatKg(qty)}
@@ -619,8 +646,27 @@ const YarnDeliveryModal = ({
 
                       {/* Delivery Inputs */}
                       {isRowOpen && (
-                        <div className="flex flex-wrap gap-2 items-end">
-                          <div className="flex flex-col gap-1">
+                        <div className="flex flex-nowrap gap-1.5 items-end overflow-x-auto pb-1">
+
+                          {/* Grey Qty: only for Finish Received, saved as "Grey Received" automatically */}
+                          {isFinishReceived && (
+                            <div className="flex flex-col gap-1 flex-1 min-w-[88px]">
+                              <span className="text-[9px] uppercase tracking-wider text-gray-400">
+                                Greigh Qty
+                              </span>
+                              <input
+                                onChange={(e) => handleEditOnChange(row.yarnId, e)}
+                                name="greyQty"
+                                value={rowChangedField.greyQty ?? ""}
+                                className="outline-none border border-gray-200 h-8 px-2 rounded-md w-full text-[11px]"
+                                type="text"
+                                min="0"
+                                placeholder="Grey Qty"
+                              />
+                            </div>
+                          )}
+
+                          <div className="flex flex-col gap-1 flex-1 min-w-[88px]">
                             <span className="text-[9px] uppercase tracking-wider text-gray-400">
                               Qty
                             </span>
@@ -628,14 +674,33 @@ const YarnDeliveryModal = ({
                               onChange={(e) => handleEditOnChange(row.yarnId, e)}
                               name="deliveryQty"
                               value={rowChangedField.deliveryQty ?? ""}
-                              className="outline-none border border-gray-200 p-3 rounded-md w-40 text-xs"
-                              type="number"
+                              className="outline-none border border-gray-200 h-8 px-2 rounded-md w-full text-[11px]"
+                              type="text"
                               min="0"
                               placeholder="Qty"
                             />
                           </div>
 
-                          <div className="flex flex-col gap-1">
+
+
+                          {/* Batch No: only for Finish Received */}
+                          {isFinishReceived && (
+                            <div className="flex flex-col gap-1 flex-1 min-w-[88px]">
+                              <span className="text-[9px] uppercase tracking-wider text-gray-400">
+                                Batch No
+                              </span>
+                              <input
+                                onChange={(e) => handleEditOnChange(row.yarnId, e)}
+                                name="batchNo"
+                                value={rowChangedField.batchNo ?? ""}
+                                className="outline-none border border-gray-200 h-8 px-2 rounded-md w-full text-[11px]"
+                                type="text"
+                                placeholder="Batch No"
+                              />
+                            </div>
+                          )}
+
+                          <div className="flex flex-col gap-1 flex-1 min-w-[88px]">
                             <span className="text-[9px] uppercase tracking-wider text-gray-400">
                               Challan
                             </span>
@@ -643,15 +708,15 @@ const YarnDeliveryModal = ({
                               onChange={(e) => handleEditOnChange(row.yarnId, e)}
                               name="challanNo"
                               value={rowChangedField.challanNo ?? ""}
-                              className="outline-none border border-gray-200 p-3 rounded-md w-40 text-xs"
-                              type="number"
+                              className="outline-none border border-gray-200 h-8 px-2 rounded-md w-full text-[11px]"
+                              type="text"
                               min="1"
                               step="1"
                               placeholder="Challan No"
                             />
                           </div>
 
-                          <div className="flex flex-col gap-1">
+                          <div className="flex flex-col gap-1 flex-1 min-w-[88px]">
                             <span className="text-[9px] uppercase tracking-wider text-gray-400">
                               Date
                             </span>
@@ -659,12 +724,12 @@ const YarnDeliveryModal = ({
                               onChange={(e) => handleEditOnChange(row.yarnId, e)}
                               name="date"
                               value={rowChangedField.date ?? todayStr()}
-                              className="outline-none border border-gray-200 p-3 rounded-md w-40 text-xs"
+                              className="outline-none border border-gray-200 h-8 px-2 rounded-md w-full text-[11px]"
                               type="date"
                             />
                           </div>
 
-                          <div className="flex flex-col gap-1">
+                          <div className="flex flex-col gap-1 flex-1 min-w-[88px]">
                             <span className="text-[9px] uppercase tracking-wider text-gray-400">
                               To Factory
                             </span>
@@ -672,13 +737,13 @@ const YarnDeliveryModal = ({
                               onChange={(e) => handleEditOnChange(row.yarnId, e)}
                               name="toFactory"
                               value={toFactoryValue}
-                              className="outline-none border border-gray-200 p-3 rounded-md w-40 text-xs"
+                              className="outline-none border border-gray-200 h-8 px-2 rounded-md w-full text-[11px]"
                               type="text"
                               placeholder="To Factory"
                             />
                           </div>
 
-                          <div className="flex flex-col gap-1">
+                          <div className="flex flex-col gap-1 flex-1 min-w-[88px]">
                             <span className="text-[9px] uppercase tracking-wider text-gray-400">
                               From Factory
                             </span>
@@ -686,13 +751,13 @@ const YarnDeliveryModal = ({
                               onChange={(e) => handleEditOnChange(row.yarnId, e)}
                               name="fromFactory"
                               value={fromFactoryValue}
-                              className="outline-none border border-gray-200 p-3 rounded-md w-40 text-xs"
+                              className="outline-none border border-gray-200 h-8 px-2 rounded-md w-full text-[11px]"
                               type="text"
                               placeholder="From Factory"
                             />
                           </div>
 
-                          <div className="flex flex-col gap-1">
+                          <div className="flex flex-col gap-1 flex-1 min-w-[88px]">
                             <span className="text-[9px] uppercase tracking-wider text-gray-400">
                               Type
                             </span>
@@ -700,7 +765,7 @@ const YarnDeliveryModal = ({
                               onChange={(e) => handleEditOnChange(row.yarnId, e)}
                               name="deliveryType"
                               value={rowChangedField.deliveryType ?? ""}
-                              className="outline-none border border-gray-200 p-3 rounded-md w-56 text-xs bg-white"
+                              className="outline-none border border-gray-200 h-8 px-2 rounded-md w-full text-[11px] bg-white"
                               required
                             >
                               <option value="" disabled>
@@ -714,28 +779,11 @@ const YarnDeliveryModal = ({
                             </select>
                           </div>
 
-                          {/* Batch No: only for Finish Received */}
-                          {isFinishReceived && (
-                            <div className="flex flex-col gap-1">
-                              <span className="text-[9px] uppercase tracking-wider text-gray-400">
-                                Batch No
-                              </span>
-                              <input
-                                onChange={(e) => handleEditOnChange(row.yarnId, e)}
-                                name="batchNo"
-                                value={rowChangedField.batchNo ?? ""}
-                                className="outline-none border border-gray-200 p-3 rounded-md w-40 text-xs"
-                                type="text"
-                                placeholder="Batch No"
-                              />
-                            </div>
-                          )}
-
                           <button
                             type="button"
                             onClick={() => closeRow(row.yarnId)}
                             disabled={busy}
-                            className="cursor-pointer bg-red-500 bg-opacity-15 text-red-600 p-3 rounded-lg"
+                            className="shrink-0 order-last h-8 cursor-pointer bg-red-500 bg-opacity-15 text-red-600 px-2 rounded-md"
                             title="Close this row"
                           >
                             <X className="w-4 h-4" />
@@ -761,11 +809,10 @@ const YarnDeliveryModal = ({
               type="button"
               onClick={handleGlobalSubmit}
               disabled={busy}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${
-                busy
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-colors ${busy
                   ? "bg-gray-200 text-gray-400 cursor-not-allowed"
                   : "bg-green-500 bg-opacity-15 text-green-600 hover:bg-opacity-25"
-              }`}
+                }`}
             >
               {busy ? (
                 <Loader2 className="animate-spin w-4 h-4" />

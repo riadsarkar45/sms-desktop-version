@@ -1,1410 +1,431 @@
-import React, {
-  Fragment,
-  useCallback,
-  useEffect,
-  useMemo,
-  useState,
-} from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import useAxiosPrivate from "../../hooks/UseAxiosPrivate";
 
-const DELIVERY_TYPES = {
-  YARN_DELIVERY: "Yarn Delivery",
-  YARN_RETURN: "Yarn Return",
-  YARN_DELIVERY_DYE: "Yarn Delivery For Yarn Dye",
-  YARN_RETURN_DYE: "Yarn Return From Yarn Dye",
-  YARN_RECEIVED_GREY: "Yarn Received From Yarn Dye",
-  FINISH_RECEIVED: "Finish Received",
-  FINISH_RETURN: "Finish Return",
+const STOCK_URL = "/api/total/yd-stock";
+const MOVEMENT_URL = "/api/challan-movement/yarnDyeingOrder";
+
+const TYPE_KEY = {
+    "Yarn Delivery For Yarn Dye": "delivery",
+    "Yarn Return From Yarn Dye": "yarnReturn",
+    "Yarn Received From Yarn Dye": "grey",
+    "Finish Received": "finish",
 };
-
-const DELIVERY_FILTER_KEYS = [
-  "deliveryDate",
-  "challanNo",
-  "fromFactory",
-  "toFactory",
-  "deliveryType",
-];
-
-const DELIVERY_TOTAL_KEYS = [
-  "yarnDeliveryQty",
-  "yarnReturnQty",
-  "yarnReceivedGrey",
-  "yarnReceivedFinish",
-  "finishReturnQty",
-];
 
 const COLUMNS = [
-  { key: "jobNumber", label: "JOB NO" },
-  { key: "piId", label: "PI ID" },
-  { key: "orderNumber", label: "ORDER NO" },
-  { key: "color", label: "YARN COLOR" },
-  { key: "machineDia", label: "MACHINE DIA" },
-  { key: "yarnCount", label: "YARN COUNT" },
-  { key: "composition", label: "COMPOSITION" },
-  { key: "lot", label: "LOT NO" },
-
-  { key: "workOrderQty", label: "WORK ORDER QTY", numeric: true },
-  { key: "yarnForDyeQty", label: "YARN FOR DYE", numeric: true },
-  { key: "knittingWorkOrderQty", label: "KNITTING WO QTY", numeric: true },
-  { key: "knittingAwaitingQty", label: "KNITTING AWAITING", numeric: true },
-
-  { key: "yarnDeliveryQty", label: "YARN DELIVERY QTY", numeric: true },
-  { key: "delShortExcess", label: "DEL. SHORT / EXCESS", numeric: true },
-  { key: "yarnReturnQty", label: "YARN RETURN QTY", numeric: true },
-  { key: "yarnReceivedGrey", label: "GREY RECEIVED QTY", numeric: true },
-  { key: "yarnReceivedFinish", label: "FINISH RECEIVED QTY", numeric: true },
-  { key: "finishReturnQty", label: "FINISH RETURN QTY", numeric: true },
-
-  { key: "stock", label: "AVAILABLE STOCK", numeric: true },
-
-  { key: "fromFactory", label: "FROM FACTORY" },
-  { key: "toFactory", label: "TO FACTORY" },
-  { key: "deliveryDate", label: "DELIVERY DATE" },
-  { key: "challanNo", label: "CHALLAN NO" },
-  { key: "deliveryType", label: "DELIVERY TYPE" },
+    { key: "jobNumber", label: "JOB NUMBER", width: 140 },
+    { key: "pi", label: "PI NO", width: 170 },
+    { key: "lc", label: "LC NO", width: 140 },
+    { key: "yarnCount", label: "YARN COUNT", width: 110 },
+    { key: "lot", label: "YARN LOT", width: 110 },
+    { key: "batch", label: "BATCH NO", width: 110 },
+    { key: "factory", label: "Y/D FACTORY", width: 180 },
+    { key: "colors", label: "YARN COLOR", width: 220 },
+    { key: "workOrderQty", label: "WORK ORDER QTY", width: 120, numeric: true },
+    { key: "delivery", label: "YARN DELIVERY FOR Y/D", width: 140, numeric: true },
+    { key: "yarnReturn", label: "RETURN RCVD FROM Y/D", width: 140, numeric: true },
+    { key: "grey", label: "GREY WT RCVD FROM Y/D", width: 140, numeric: true },
+    { key: "finish", label: "FINISH RCVD FROM Y/D", width: 140, numeric: true },
+    { key: "knitting", label: "DELIVERY TO KNITTING", width: 140, numeric: true },
+    { key: "stock", label: "STOCK", width: 120, numeric: true },
 ];
+const CARD_COLORS = { delivery: "#1a73e8", yarnReturn: "#f57c00", grey: "#7b1fa2", finish: "#2e7d32", knitting: "#c0392b", stock: "#111827" };
 
-const DEFAULT_VISIBLE_COLUMNS = COLUMNS.map((column) => column.key);
+const num = (v) => Number(v) || 0;
+const fmt = (v) => num(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const textOf = (row, column) => (column.numeric ? fmt(row[column.key]) : row[column.key] || "-");
 
-const BOOKING_FIELDS = [
-  "piId",
-  "orderNumber",
-  "color",
-  "machineDia",
-  "yarnCount",
-  "composition",
-  "lot",
-  "workOrderQty",
-  "yarnForDyeQty",
-  "knittingWorkOrderQty",
-  "knittingAwaitingQty",
-  "delShortExcess",
-  "stock",
-];
+const pad2 = (n) => String(n).padStart(2, "0");
+const toDayKey = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const getDayKey = (value) => {
+    const d = value ? new Date(value) : null;
+    return d && !Number.isNaN(d.getTime()) ? toDayKey(d) : "";
+};
+const QUICK_FILTERS = [["all", "All"], ["today", "Today"], ["yesterday", "Yesterday"], ["thisWeek", "This Week"], ["lastWeek", "Last Week"], ["thisMonth", "This Month"], ["lastMonth", "Last Month"], ["custom", "Custom"]];
 
-const BOOKING_NUMERIC_FIELDS = [
-  "workOrderQty",
-  "yarnForDyeQty",
-  "knittingWorkOrderQty",
-  "knittingAwaitingQty",
-  "delShortExcess",
-  "stock",
-];
-
-const SUMMARY_KEYS = [
-  "workOrderQty",
-  "yarnForDyeQty",
-  "knittingWorkOrderQty",
-  "knittingAwaitingQty",
-  "yarnDeliveryQty",
-  "delShortExcess",
-  "yarnReturnQty",
-  "yarnReceivedGrey",
-  "yarnReceivedFinish",
-  "finishReturnQty",
-  "stock",
-];
-
-const toNumber = (value) => {
-  if (value === null || value === undefined || value === "") {
-    return 0;
-  }
-
-  const number = Number(value);
-  return Number.isFinite(number) ? number : 0;
+// Week starts on Monday, same as Yarn Dyed Movement
+const getQuickRange = (key, from, to) => {
+    const now = new Date();
+    const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+    const day = (yy, mm, dd) => toDayKey(new Date(yy, mm, dd));
+    if (key === "today") return { from: day(y, m, d), to: day(y, m, d) };
+    if (key === "yesterday") return { from: day(y, m, d - 1), to: day(y, m, d - 1) };
+    if (key === "thisWeek" || key === "lastWeek") {
+        const start = d - ((now.getDay() + 6) % 7) - (key === "lastWeek" ? 7 : 0);
+        return { from: day(y, m, start), to: day(y, m, start + 6) };
+    }
+    if (key === "thisMonth") return { from: day(y, m, 1), to: day(y, m + 1, 0) };
+    if (key === "lastMonth") return { from: day(y, m - 1, 1), to: day(y, m, 0) };
+    if (key === "custom") return { from, to };
+    return { from: "", to: "" };
 };
 
-const sumValues = (values) =>
-  values.reduce((total, value) => total + toNumber(value), 0);
-
-const formatNumber = (value) => {
-  if (value === null || value === undefined || value === "") {
-    return "—";
-  }
-
-  const number = Number(value);
-
-  if (!Number.isFinite(number)) return "—";
-
-  return number.toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-};
-
-const formatDate = (value) => {
-  if (!value) return "—";
-
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return String(value);
-  }
-
-  return date.toLocaleDateString("en-GB");
-};
-
-const parseJobMeta = (jobNumber) => {
-  const match = String(jobNumber || "").match(
-    /(?:^|[-_])([A-Z]{3})(?:[-_]|$)/i
-  );
-
-  if (!match) {
-    return { monthKey: "", monthLabel: "" };
-  }
-
-  const month = match[1].toUpperCase();
-
-  const monthNames = {
-    JAN: "January",
-    FEB: "February",
-    MAR: "March",
-    APR: "April",
-    MAY: "May",
-    JUN: "June",
-    JUL: "July",
-    AUG: "August",
-    SEP: "September",
-    OCT: "October",
-    NOV: "November",
-    DEC: "December",
-  };
-
-  return {
-    monthKey: month,
-    monthLabel: monthNames[month] || month,
-  };
-};
-
-const getDeliveryField = (delivery, field) => {
-  const value = delivery?.[field];
-
-  return value === null || value === undefined || value === ""
-    ? "—"
-    : value;
-};
-
-/**
- * Sum of the quantity of all deliveries of one type.
- * Used only as a fallback when the API does not send a total.
- */
-const getDeliveryQuantity = (deliveries, type) => {
-  return sumValues(
-    deliveries
-      .filter((delivery) => delivery.deliveryType === type)
-      .map((delivery) => delivery.deliveryQty)
-  );
-};
-
-/**
- * Normalize one API record (one job).
- *
- * IMPORTANT:
- * Stock is taken directly from API stockSummary.
- * Do not recalculate stock from delivery transactions.
- */
-const mapBooking = (item, index) => {
-  const rawDeliveries = Array.isArray(item?.deliveries)
-    ? item.deliveries
-    : [];
-
-  const yarnColors = Array.isArray(item?.yarnColors)
-    ? item.yarnColors
-    : [];
-
-  const jobNumber = item?.workOrder?.jobNo || "—";
-
-  const jobMeta = parseJobMeta(jobNumber);
-
-  const colors = yarnColors
-    .map((color) => color?.color)
-    .filter(Boolean);
-
-  // A job can have several compositions: show all distinct names.
-  const compositionNames = Array.isArray(item?.compositions)
-    ? [
-        ...new Set(
-          item.compositions
-            .map((entry) => entry?.composition)
-            .filter(Boolean)
-        ),
-      ]
-    : [];
-
-  const compositionLabel = compositionNames.length
-    ? compositionNames.join(", ")
-    : item?.composition ?? "—";
-
-  const summary = item?.stockSummary || {};
-
-  const bookingId =
-    item?.id ??
-    `${jobNumber}-${item?.piId ?? ""}-${item?.lotNo ?? ""}-${index}`;
-
-  const deliveries = rawDeliveries.map((delivery, deliveryIndex) => ({
-    id:
-      delivery?.id ??
-      `${bookingId}-delivery-${deliveryIndex}`,
-
-    deliveryQty: toNumber(delivery?.deliveryQty),
-    deliveryDate: formatDate(delivery?.deliveryDate),
-
-    challanNo: getDeliveryField(delivery, "challanNo"),
-    fromFactory: getDeliveryField(delivery, "fromFactory"),
-    toFactory: getDeliveryField(delivery, "toFactory"),
-    deliveryType: getDeliveryField(delivery, "deliveryType"),
-
-    sourceOrderType: getDeliveryField(delivery, "sourceOrderType"),
-  }));
-
-  const knittingWorkOrderQty = toNumber(
-    summary.knittingWorkOrderQty ?? item?.knittingWorkOrderQty
-  );
-
-  const yarnDeliveryQty = toNumber(summary.yarnDeliveryQty);
-
-  // The API may not send the grey received total: sum it from the deliveries.
-  const yarnReceivedGrey =
-    summary.yarnReceivedGrey !== undefined &&
-    summary.yarnReceivedGrey !== null
-      ? toNumber(summary.yarnReceivedGrey)
-      : getDeliveryQuantity(
-          deliveries,
-          DELIVERY_TYPES.YARN_RECEIVED_GREY
-        );
-
-  return {
-    id: String(bookingId),
-    bookingId,
-
-    jobNumber,
-
-    piId: item?.piId ?? "—",
-    orderNumber: item?.orderNo ?? "—",
-
-    colors: colors.length ? colors : ["—"],
-
-    machineDia: item?.machineDia ?? "—",
-    yarnCount: item?.yarnCount ?? "—",
-    composition: compositionLabel,
-    lot: item?.lotNo ?? "—",
-
-    workOrderQty: toNumber(item?.workOrderQty),
-
-    // API stockSummary values
-    yarnForDyeQty: toNumber(summary.yarnForDyeQty),
-
-    knittingWorkOrderQty,
-
-    knittingAwaitingQty: toNumber(summary.knittingAwaitingQty),
-
-    yarnDeliveryQty,
-
-    // Delivered minus knitting work order qty:
-    // negative = short, positive = excess.
-    delShortExcess: yarnDeliveryQty - knittingWorkOrderQty,
-
-    yarnReturnQty: toNumber(summary.yarnReturnQty),
-    yarnReceivedGrey,
-    yarnReceivedFinish: toNumber(summary.finishReceivedQty),
-    finishReturnQty: toNumber(summary.finishReturnQty),
-
-    // This is the authoritative stock value from the API.
-    stock: toNumber(summary.availableStock),
-
-    deliveries,
-
-    monthKey: jobMeta.monthKey,
-    monthLabel: jobMeta.monthLabel,
-  };
-};
-
-/**
- * Get booking totals directly from the normalized API summary.
- */
-const getBookingDeliveryTotals = (booking) => ({
-  yarnDeliveryQty: booking.yarnDeliveryQty,
-  yarnReturnQty: booking.yarnReturnQty,
-  yarnReceivedGrey: booking.yarnReceivedGrey,
-  yarnReceivedFinish: booking.yarnReceivedFinish,
-  finishReturnQty: booking.finishReturnQty,
+// Quantities inside the chosen dates; Stock is the balance from the start time to the end date
+const applyDates = (rows, { from, to }) => rows.flatMap((row) => {
+    const upTo = row.moves.filter((m) => !to || m.date <= to);
+    const moves = upTo.filter((m) => !from || m.date >= from);
+    if ((from || to) && !moves.length) return [];
+    const next = { ...row, delivery: 0, yarnReturn: 0, grey: 0, finish: 0, knitting: 0 };
+    moves.forEach((m) => { next[m.key] += m.qty; });
+    next.stock = upTo.reduce((t, m) => t + (m.key === "finish" ? m.qty : m.key === "knitting" ? -m.qty : 0), 0);
+    return [next];
 });
 
-/**
- * Group bookings by unique Job No.
- */
-const groupBookingsByJob = (bookings) => {
-  const groups = new Map();
+const LINE = "1px solid #5F9EA0";
+const control = { padding: "7px 10px", border: "1px solid #d0d0d0", borderRadius: 4, fontSize: 13, background: "#fff" };
+const button = { ...control, cursor: "pointer", fontWeight: 600, color: "#555" };
+const th = { padding: "10px 6px", fontSize: 13, fontWeight: 700, color: "#111827", textAlign: "center", position: "sticky", top: 0, zIndex: 3, background: "#FCE4D6", borderRight: LINE, borderBottom: LINE };
+const td = { padding: "6px 8px", fontSize: 14, textAlign: "center", color: "#111827", borderRight: LINE, borderBottom: LINE };
+const foot = { ...th, top: "auto", bottom: 0, borderTop: LINE };
 
-  bookings.forEach((booking) => {
-    const key = booking.jobNumber || "—";
+const item = { display: "flex", alignItems: "center", gap: 6, padding: "3px 4px", fontSize: 13, cursor: "pointer" };
 
-    if (!groups.has(key)) {
-      groups.set(key, {
-        jobNumber: key,
-        monthKey: booking.monthKey,
-        monthLabel: booking.monthLabel,
-        bookings: [],
-      });
+// Opens the popup under the clicked column and keeps it inside the screen (works with ERP zoom)
+const positionUnder = (anchor, pop) => {
+    if (!anchor || !pop) return;
+    for (let i = 0; i < 4; i++) {
+        const a = anchor.getBoundingClientRect();
+        const p = pop.getBoundingClientRect();
+        if (!p.width || !p.height) return;
+        const left = Math.max(8, Math.min(a.left + a.width / 2 - p.width / 2, window.innerWidth - p.width - 8));
+        const top = Math.max(8, Math.min(a.bottom + 4, window.innerHeight - p.height - 8));
+        const ratio = pop.offsetWidth ? p.width / pop.offsetWidth : 1;
+        pop.style.left = `${(parseFloat(pop.style.left) || 0) + (left - p.left) / ratio}px`;
+        pop.style.top = `${(parseFloat(pop.style.top) || 0) + (top - p.top) / ratio}px`;
     }
-
-    groups.get(key).bookings.push(booking);
-  });
-
-  return Array.from(groups.values());
+    pop.style.visibility = "visible";
 };
 
-const FilterPopover = ({
-  column,
-  values,
-  selectedValues,
-  onChange,
-  onClear,
-}) => {
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
+// Excel type filter: search, select all, tick values, APPLY
+const FilterPopup = ({ anchor, values, selected, onApply, onClose }) => {
+    const [text, setText] = useState("");
+    const [draft, setDraft] = useState(() => new Set(selected || values));
+    const found = values.filter((v) => v.toLowerCase().includes(text.trim().toLowerCase()));
+    const allTicked = found.length > 0 && found.every((v) => draft.has(v));
 
-  const filteredValues = values.filter((value) =>
-    String(value).toLowerCase().includes(search.toLowerCase())
-  );
+    useEffect(() => {
+        const onKey = (e) => e.key === "Escape" && onClose();
+        document.addEventListener("keydown", onKey);
+        return () => document.removeEventListener("keydown", onKey);
+    }, [onClose]);
 
-  const toggleValue = (value) => {
-    const next = selectedValues.includes(value)
-      ? selectedValues.filter((item) => item !== value)
-      : [...selectedValues, value];
+    const tick = (list, checked) => setDraft((prev) => {
+        const next = new Set(prev);
+        list.forEach((v) => (checked ? next.add(v) : next.delete(v)));
+        return next;
+    });
+    // while searching, APPLY keeps only the ticked values that match the search
+    const apply = () => onApply(new Set((text.trim() ? found : values).filter((v) => draft.has(v))));
 
-    onChange(column.key, next);
-  };
+    const option = (v) => (
+        <label key={v} style={item}>
+            <input type="checkbox" checked={draft.has(v)} onChange={() => tick([v], !draft.has(v))} />
+            <span>{v}</span>
+        </label>
+    );
 
-  return (
-    <div className="relative inline-block">
-      <button
-        type="button"
-        onClick={() => setOpen((previous) => !previous)}
-        className={`ml-1 rounded px-1.5 py-0.5 text-xs ${
-          selectedValues.length
-            ? "bg-blue-100 text-blue-700"
-            : "text-gray-400 hover:bg-gray-200"
-        }`}
-        title={`Filter ${column.label}`}
-      >
-        ▼
-      </button>
-
-      {open && (
+    return createPortal(
         <>
-          <button
-            type="button"
-            aria-label="Close filter"
-            className="fixed inset-0 z-20 cursor-default"
-            onClick={() => setOpen(false)}
-          />
-
-          <div className="absolute right-0 top-full z-30 mt-1 w-64 rounded-lg border border-gray-200 bg-white p-3 text-left shadow-xl">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-xs font-semibold text-gray-700">
-                Filter: {column.label}
-              </span>
-
-              <button
-                type="button"
-                onClick={() => onClear(column.key)}
-                className="text-xs text-blue-600 hover:underline"
-              >
-                Clear
-              </button>
+            <div style={{ position: "fixed", inset: 0, zIndex: 9998 }} onClick={onClose} />
+            <div ref={(el) => positionUnder(anchor, el)} style={{ position: "fixed", top: 0, left: 0, visibility: "hidden", zIndex: 9999, background: "#fff", border: "1px solid #999", borderRadius: 4, boxShadow: "0 4px 16px rgba(0,0,0,0.2)", padding: 10, width: 250 }}>
+                <input autoFocus style={{ ...control, width: "100%", boxSizing: "border-box", marginBottom: 8 }} placeholder="Search items..." value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => e.key === "Enter" && apply()} />
+                <div style={{ maxHeight: 220, overflowY: "auto", border: "1px solid #d0d0d0", padding: 4 }}>
+                    <label style={item}>
+                        <input type="checkbox" checked={allTicked} onChange={() => tick(found, !allTicked)} />
+                        <strong>(Select All)</strong>
+                    </label>
+                    {found.map(option)}
+                </div>
+                <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, marginTop: 8 }}>
+                    <button type="button" style={button} onClick={onClose}>Cancel</button>
+                    <button type="button" style={{ ...button, background: "#1a73e8", color: "#fff" }} onClick={apply}>APPLY</button>
+                </div>
             </div>
-
-            <input
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search values..."
-              className="mb-2 w-full rounded border border-gray-200 px-2 py-1.5 text-xs outline-none focus:border-blue-400"
-            />
-
-            <div className="max-h-52 space-y-1 overflow-y-auto">
-              {filteredValues.map((value) => (
-                <label
-                  key={value}
-                  className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-xs hover:bg-gray-50"
-                >
-                  <input
-                    type="checkbox"
-                    checked={selectedValues.includes(value)}
-                    onChange={() => toggleValue(value)}
-                    className="accent-blue-600"
-                  />
-
-                  <span className="break-all text-gray-700">
-                    {value}
-                  </span>
-                </label>
-              ))}
-
-              {filteredValues.length === 0 && (
-                <p className="py-2 text-center text-xs text-gray-400">
-                  No values found
-                </p>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setOpen(false)}
-              className="mt-3 w-full rounded bg-blue-600 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
-            >
-              Apply
-            </button>
-          </div>
-        </>
-      )}
-    </div>
-  );
+        </>,
+        document.body
+    );
 };
 
-const SummaryCard = ({ title, value, negative = false }) => (
-  <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
-    <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
-      {title}
-    </p>
+// Finish Received, Delivery to Knitting and the other Y/D entries count from this time (Bangladesh)
+const START_TIME = Date.parse("2026-12-11T09:30:00+06:00");
+const KNITTING_TYPE = "Yarn Delivery"; // dyed yarn delivered to knitting, in the yd-stock deliveries
 
-    <p
-      className={`mt-2 text-xl font-bold ${
-        negative ? "text-red-600" : "text-gray-800"
-      }`}
-    >
-      {formatNumber(value)}
-    </p>
-  </div>
-);
+// A time without a zone is read as Bangladesh time
+const timeOf = (value) => {
+    const text = String(value || "");
+    const local = /T| \d/.test(text) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(text);
+    return Date.parse(local ? `${text}+06:00` : text);
+};
+// A date saved without a clock time (or as 00:00 UTC) cannot be checked against 9:30, so the whole day counts
+const NO_TIME = /^\d{4}-\d{2}-\d{2}([T ]00:00(:00(\.0+)?)?(Z|\+00:00)?)?$/;
+const sinceStart = (value) => {
+    const text = String(value || "");
+    return NO_TIME.test(text) ? text.slice(0, 10) >= "2026-12-11" : timeOf(value) >= START_TIME;
+};
+
+// Jobs whose knitting deliveries do not add up to the total sent by the API
+const countMismatches = (stockList) => stockList.filter((item) => {
+    const sum = (item.deliveries || []).filter((d) => d.deliveryType === KNITTING_TYPE).reduce((t, d) => t + num(d.deliveryQty), 0);
+    return Math.abs(sum - num(item.stockSummary?.yarnDeliveryQty)) > 0.01;
+}).length;
+const YARN_STOCK_URL = "/api/yarn-stock/table";
+
+// Field names that may hold each value
+const INFO_KEYS = {
+    pi: ["piNo", "piId"],
+    lc: ["lcNo", "lcNumber"],
+    yarnCount: ["yarnCount"],
+    lot: ["lotNo", "lot"],
+    batch: ["batchNo", "batch", "batchNumber"],
+};
+const FIELDS = Object.keys(INFO_KEYS);
+const valueOf = (v) => String((v && typeof v === "object" ? v.name || v.yarnCount || v.lotNo || v.batchNo : v) ?? "").trim();
+const emptyInfo = () => Object.fromEntries(FIELDS.map((f) => [f, new Set()]));
+
+// Looks in each record, its yarn PO item and that item's PO
+const readInfo = (target, records) => {
+    const sources = records.flatMap((r) => [r, r?.yarnPoItems, r?.yarnPoItems?.yarnPo || r?.yarnPoItems?.yarnPO]);
+    FIELDS.forEach((field) => {
+        for (const key of INFO_KEYS[field]) {
+            const found = sources.map((src) => valueOf(src?.[key])).find(Boolean);
+            if (found) {
+                target[field].add(found);
+                break;
+            }
+        }
+    });
+};
+
+const buildRows = (stockList, movementList, yarnStock) => {
+    const jobs = new Map();
+    const getJob = (jobNo) => {
+        const key = String(jobNo || "-").trim();
+        if (!jobs.has(key)) {
+            jobs.set(key, { jobNumber: key, factories: new Set(), colorSet: new Set(), info: emptyInfo(), backup: emptyInfo(), workOrderQty: 0, moves: [] });
+        }
+        return jobs.get(key);
+    };
+    const addColors = (job, list) => (list || []).forEach((c) => c?.color && job.colorSet.add(c.color));
+
+    stockList.forEach((item) => {
+        const job = getJob(item.workOrder?.jobNo);
+        addColors(job, item.yarnColors);
+        readInfo(job.backup, [item]);
+        job.workOrderQty += num(item.workOrderQty);
+        (item.deliveries || []).forEach((d) => {
+            if (d.deliveryType !== KNITTING_TYPE || !sinceStart(d.deliveryDate)) return;
+            job.moves.push({ key: "knitting", qty: num(d.deliveryQty), date: getDayKey(d.deliveryDate) });
+        });
+    });
+
+    movementList.forEach((booking) => {
+        const job = getJob(booking.workOrder?.jobNo);
+        (booking.deliveries || []).forEach((d) => {
+            const key = TYPE_KEY[d.deliveryType];
+            const date = getDayKey(d.deliveryDate);
+            if (!key || !sinceStart(d.deliveryDate)) return;
+            job.moves.push({ key, qty: num(d.deliveryQty), date });
+            readInfo(job.info, [d, booking]);
+            addColors(job, booking.yarnColors);
+            if (booking.workOrder?.factoryName) job.factories.add(booking.workOrder.factoryName);
+        });
+    });
+
+    return [...jobs.values()]
+        .filter((job) => job.moves.length)
+        .map((job) => {
+            const row = { ...job, factory: [...job.factories].join(", "), colors: [...job.colorSet].join(", ") };
+            const list = (field) => [...(job.info[field].size ? job.info[field] : job.backup[field])];
+            const samePi = yarnStock.filter((y) => list("pi").includes(valueOf(y.piNo)));
+            FIELDS.forEach((field) => {
+                let values = list(field);
+                // still blank: take it from yarn stock only when that PI has a single value
+                if (!values.length) {
+                    const found = [...new Set(samePi.map((y) => valueOf(field === "lc" ? y.lcNo : field === "batch" ? y.batchNo : y[field])).filter(Boolean))];
+                    if (found.length === 1) values = found;
+                }
+                row[field] = values.join(", ");
+            });
+            return row;
+        })
+        .sort((a, b) => a.jobNumber.localeCompare(b.jobNumber, undefined, { numeric: true }));
+};
 
 const YarnDyedStock = () => {
-  const axiosSecure = useAxiosPrivate();
+    const axiosPrivate = useAxiosPrivate();
+    const [rows, setRows] = useState([]);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState("");
+    const [search, setSearch] = useState("");
+    const [filters, setFilters] = useState({}); // key -> Set of values
+    const [popup, setPopup] = useState(null); // { column, values, anchor }
+    const [quick, setQuick] = useState("all");
+    const [customFrom, setCustomFrom] = useState("");
+    const [customTo, setCustomTo] = useState("");
+    const dated = useMemo(() => applyDates(rows, getQuickRange(quick, customFrom, customTo)), [rows, quick, customFrom, customTo]);
+    const closePopup = useCallback(() => setPopup(null), []);
 
-  const [rawData, setRawData] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-
-  const [searchTerm, setSearchTerm] = useState("");
-  const [monthFilter, setMonthFilter] = useState("ALL");
-  const [columnFilters, setColumnFilters] = useState({});
-
-  const [visibleColumns, setVisibleColumns] = useState(
-    DEFAULT_VISIBLE_COLUMNS
-  );
-
-  const [showColumnSettings, setShowColumnSettings] = useState(false);
-
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
-
-  /**
-   * Fetch API
-   */
-  const fetchStock = useCallback(async () => {
-    setLoading(true);
-    setError("");
-
-    try {
-      const res = await axiosSecure.get("/api/total/yd-stock");
-
-      const responseData = res?.data;
-
-      const records = Array.isArray(responseData)
-        ? responseData
-        : Array.isArray(responseData?.data)
-          ? responseData.data
-          : Array.isArray(responseData?.data?.data)
-            ? responseData.data.data
-            : [];
-
-      setRawData(records);
-    } catch (err) {
-      console.error("Failed to fetch yarn dyed stock:", err);
-
-      setError(
-        err?.response?.data?.message ||
-          err?.message ||
-          "Failed to load yarn dyed stock."
-      );
-
-      setRawData([]);
-    } finally {
-      setLoading(false);
-    }
-  }, [axiosSecure]);
-
-  useEffect(() => {
-    fetchStock();
-  }, [fetchStock]);
-
-  /**
-   * Normalize API data.
-   */
-  const bookings = useMemo(
-    () => rawData.map((item, index) => mapBooking(item, index)),
-    [rawData]
-  );
-
-  /**
-   * Job grouping.
-   */
-  const jobGroups = useMemo(
-    () => groupBookingsByJob(bookings),
-    [bookings]
-  );
-
-  /**
-   * Month options.
-   */
-  const months = useMemo(() => {
-    const monthMap = new Map();
-
-    jobGroups.forEach((group) => {
-      if (group.monthKey) {
-        monthMap.set(group.monthKey, group.monthLabel);
-      }
-    });
-
-    return Array.from(monthMap.entries()).map(([key, label]) => ({
-      key,
-      label,
-    }));
-  }, [jobGroups]);
-
-  /**
-   * Global search and column filtering.
-   */
-  const filteredGroups = useMemo(() => {
-    const search = searchTerm.trim().toLowerCase();
-
-    return jobGroups
-      .map((group) => {
-        const filteredBookings = group.bookings.filter((booking) => {
-          if (search) {
-            const values = [
-              booking.jobNumber,
-              booking.piId,
-              booking.orderNumber,
-              ...booking.colors,
-              booking.machineDia,
-              booking.yarnCount,
-              booking.composition,
-              booking.lot,
-
-              booking.workOrderQty,
-              booking.yarnForDyeQty,
-              booking.knittingWorkOrderQty,
-              booking.knittingAwaitingQty,
-              booking.delShortExcess,
-              booking.stock,
-
-              ...booking.deliveries.flatMap((delivery) => [
-                delivery.fromFactory,
-                delivery.toFactory,
-                delivery.challanNo,
-                delivery.deliveryType,
-                delivery.deliveryDate,
-                delivery.sourceOrderType,
-                delivery.deliveryQty,
-              ]),
-            ];
-
-            if (
-              !values.some((value) =>
-                String(value ?? "")
-                  .toLowerCase()
-                  .includes(search)
-              )
-            ) {
-              return false;
-            }
-          }
-
-          return Object.entries(columnFilters).every(
-            ([key, selected]) => {
-              if (!selected?.length) return true;
-
-              if (DELIVERY_FILTER_KEYS.includes(key)) {
-                return booking.deliveries.some((delivery) =>
-                  selected.includes(String(delivery[key] ?? "—"))
-                );
-              }
-
-              if (key === "color") {
-                return booking.colors.some((color) =>
-                  selected.includes(String(color))
-                );
-              }
-
-              if (DELIVERY_TOTAL_KEYS.includes(key)) {
-                const totals = getBookingDeliveryTotals(booking);
-
-                return selected.includes(
-                  String(totals[key] ?? 0)
-                );
-              }
-
-              return selected.includes(
-                String(booking[key] ?? "—")
-              );
-            }
-          );
-        });
-
-        return {
-          ...group,
-          bookings: filteredBookings,
-        };
-      })
-      .filter((group) => {
-        if (!group.bookings.length) return false;
-
-        return (
-          monthFilter === "ALL" ||
-          group.monthKey === monthFilter
-        );
-      });
-  }, [jobGroups, searchTerm, monthFilter, columnFilters]);
-
-  /**
-   * All bookings for filter options.
-   */
-  const allBookings = useMemo(
-    () => jobGroups.flatMap((group) => group.bookings),
-    [jobGroups]
-  );
-
-  /**
-   * Filter dropdown values.
-   */
-  const getColumnValues = useCallback(
-    (key) => {
-      const values = [];
-
-      allBookings.forEach((booking) => {
-        if (DELIVERY_FILTER_KEYS.includes(key)) {
-          booking.deliveries.forEach((delivery) => {
-            values.push(String(delivery[key] ?? "—"));
-          });
-        } else if (key === "color") {
-          booking.colors.forEach((color) => {
-            values.push(String(color));
-          });
-        } else if (DELIVERY_TOTAL_KEYS.includes(key)) {
-          const totals = getBookingDeliveryTotals(booking);
-          values.push(String(totals[key] ?? 0));
-        } else {
-          values.push(String(booking[key] ?? "—"));
+    const load = useCallback(async () => {
+        setLoading(true);
+        setError("");
+        try {
+            const loadMovement = async () => {
+                const all = [];
+                let cursor = null;
+                do {
+                    const res = await axiosPrivate.get(MOVEMENT_URL, cursor ? { params: { cursor } } : {});
+                    all.push(...(res.data?.data || []));
+                    cursor = res.data?.hasMore ? res.data.nextCursor : null;
+                } while (cursor);
+                return all;
+            };
+            const [stockRes, movement, yarnRes] = await Promise.all([
+                axiosPrivate.get(STOCK_URL),
+                loadMovement(),
+                axiosPrivate.get(YARN_STOCK_URL, { params: { fromDate: "2026-11-21" } }).catch(() => null),
+            ]);
+            const stockList = Array.isArray(stockRes.data) ? stockRes.data : stockRes.data?.data || [];
+            console.log("Sample Y/D booking:", movement.find((b) => b.deliveries?.length));
+            setRows(buildRows(stockList, movement, yarnRes?.data?.data || []));
+            const bad = countMismatches(stockList);
+            if (bad) setError(`Check Delivery to Knitting: ${bad} record(s) have "${KNITTING_TYPE}" entries that do not add up to the API total.`);
+        } catch (e) {
+            setError(e?.response?.data?.message || e?.response?.data?.msg || e.message);
+            setRows([]);
+        } finally {
+            setLoading(false);
         }
-      });
+    }, [axiosPrivate]);
 
-      return [...new Set(values)].sort((a, b) =>
-        a.localeCompare(b)
-      );
-    },
-    [allBookings]
-  );
+    useEffect(() => { load(); }, [load]);
 
-  /**
-   * Summary totals of the visible jobs.
-   * No delivery recalculation is performed here.
-   */
-  const totals = useMemo(() => {
-    const visibleBookings = filteredGroups.flatMap(
-      (group) => group.bookings
+    const shown = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        return dated.filter((row) =>
+            (!q || COLUMNS.some((c) => textOf(row, c).toLowerCase().includes(q))) &&
+            Object.entries(filters).every(([key, value]) => value.has(textOf(row, COLUMNS.find((c) => c.key === key)))));
+    }, [dated, search, filters]);
+
+    const totals = useMemo(
+        () => Object.fromEntries(COLUMNS.filter((c) => c.numeric).map((c) => [c.key, shown.reduce((s, r) => s + num(r[c.key]), 0)])),
+        [shown]
     );
 
-    return Object.fromEntries(
-      SUMMARY_KEYS.map((key) => [
-        key,
-        sumValues(
-          visibleBookings.map((booking) => booking[key])
-        ),
-      ])
-    );
-  }, [filteredGroups]);
+    const openFilter = (column, event) => {
+        const values = [...new Set(dated.map((r) => textOf(r, column)))]
+            .sort(new Intl.Collator(undefined, { numeric: true }).compare);
+        setPopup({ column, values, anchor: event.currentTarget.closest("th") });
+    };
 
-  /**
-   * Totals of one job group.
-   */
-  const getGroupTotals = useCallback((group) => {
-    return Object.fromEntries(
-      SUMMARY_KEYS.map((key) => [
-        key,
-        sumValues(group.bookings.map((booking) => booking[key])),
-      ])
-    );
-  }, []);
+    const applyFilter = (set) => {
+        const { column, values } = popup;
+        setFilters((prev) => {
+            const next = { ...prev };
+            // nothing or everything ticked = no filter on this column
+            if (!set.size || set.size === values.length) delete next[column.key];
+            else next[column.key] = set;
+            return next;
+        });
+        closePopup();
+    };
 
-  /**
-   * Pagination.
-   */
-  const totalPages = Math.max(
-    1,
-    Math.ceil(filteredGroups.length / pageSize)
-  );
+    const exportCSV = () => {
+        const escape = (v) => `"${String(v).replace(/"/g, '""')}"`;
+        const lines = [COLUMNS.map((c) => c.label), ...shown.map((r) => COLUMNS.map((c) => (c.numeric ? r[c.key] : textOf(r, c))))];
+        const url = URL.createObjectURL(new Blob(["\uFEFF" + lines.map((l) => l.map(escape).join(",")).join("\n")], { type: "text/csv;charset=utf-8;" }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "yarn-dyed-stock.csv";
+        a.click();
+        URL.revokeObjectURL(url);
+    };
 
-  const currentPage = Math.min(page, totalPages);
+    return (
+        <div style={{ fontFamily: "'Segoe UI', Tahoma, sans-serif", padding: "10px 12px", background: "#f5f7fa" }}>
+            <h1 style={{ fontSize: 18, fontWeight: 700, margin: "0 0 6px" }}>Yarn Dyed Stock</h1>
 
-  const paginatedGroups = useMemo(() => {
-    const startIndex = (currentPage - 1) * pageSize;
-
-    return filteredGroups.slice(
-      startIndex,
-      startIndex + pageSize
-    );
-  }, [filteredGroups, currentPage, pageSize]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [searchTerm, monthFilter, columnFilters, pageSize]);
-
-  const handleColumnFilter = (key, values) => {
-    setColumnFilters((previous) => ({
-      ...previous,
-      [key]: values,
-    }));
-  };
-
-  const clearColumnFilter = (key) => {
-    setColumnFilters((previous) => {
-      const next = { ...previous };
-      delete next[key];
-      return next;
-    });
-  };
-
-  const toggleColumn = (key) => {
-    setVisibleColumns((previous) =>
-      previous.includes(key)
-        ? previous.filter((item) => item !== key)
-        : [...previous, key]
-    );
-  };
-
-  const resetFilters = () => {
-    setSearchTerm("");
-    setMonthFilter("ALL");
-    setColumnFilters({});
-    setPage(1);
-  };
-
-  /**
-   * Booking-level cell rendering.
-   */
-  const renderBookingValue = (booking, key) => {
-    if (key === "color") {
-      return (
-        <div className="flex flex-col gap-1">
-          {booking.colors.map((color, index) => (
-            <div key={`${booking.id}-color-${index}`}>
-              {color}
-            </div>
-          ))}
-        </div>
-      );
-    }
-
-    const value = booking[key];
-
-    if (BOOKING_NUMERIC_FIELDS.includes(key)) {
-      return formatNumber(value);
-    }
-
-    return value === null || value === undefined || value === ""
-      ? "—"
-      : value;
-  };
-
-  /**
-   * Delivery-level cell rendering.
-   *
-   * Each challan remains a separate row.
-   */
-  const getDeliveryCellValue = (delivery, key) => {
-    if (!delivery) return "—";
-
-    switch (key) {
-      case "yarnDeliveryQty":
-        return delivery.deliveryType === DELIVERY_TYPES.YARN_DELIVERY
-          ? formatNumber(delivery.deliveryQty)
-          : "—";
-
-      case "yarnReturnQty":
-        return delivery.deliveryType === DELIVERY_TYPES.YARN_RETURN
-          ? formatNumber(delivery.deliveryQty)
-          : "—";
-
-      case "yarnReceivedGrey":
-        return delivery.deliveryType === DELIVERY_TYPES.YARN_RECEIVED_GREY
-          ? formatNumber(delivery.deliveryQty)
-          : "—";
-
-      case "yarnReceivedFinish":
-        return delivery.deliveryType === DELIVERY_TYPES.FINISH_RECEIVED
-          ? formatNumber(delivery.deliveryQty)
-          : "—";
-
-      case "finishReturnQty":
-        return delivery.deliveryType === DELIVERY_TYPES.FINISH_RETURN
-          ? formatNumber(delivery.deliveryQty)
-          : "—";
-
-      case "fromFactory":
-      case "toFactory":
-      case "deliveryDate":
-      case "challanNo":
-      case "deliveryType":
-        return delivery[key] ?? "—";
-
-      default:
-        return "—";
-    }
-  };
-
-  const activeColumns = COLUMNS.filter((column) =>
-    visibleColumns.includes(column.key)
-  );
-
-  const startRecord =
-    filteredGroups.length === 0
-      ? 0
-      : (currentPage - 1) * pageSize + 1;
-
-  const endRecord = Math.min(
-    currentPage * pageSize,
-    filteredGroups.length
-  );
-
-  /**
-   * Render.
-   */
-  return (
-    <div className="w-full space-y-5 p-4">
-      {/* Header */}
-      <div className="flex flex-col justify-between gap-3 md:flex-row md:items-center">
-        <div>
-          <h1 className="text-xl font-bold text-gray-800">
-            Yarn Dyed Stock
-          </h1>
-
-          <p className="mt-1 text-sm text-gray-500">
-            Job-wise yarn dyed stock. Stock = Finish Received − Yarn
-            Delivery to knitting (same job).
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={fetchStock}
-          disabled={loading}
-          className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
-        >
-          {loading ? "Refreshing..." : "↻ Refresh"}
-        </button>
-      </div>
-
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <SummaryCard
-          title="Jobs"
-          value={filteredGroups.length}
-        />
-
-        <SummaryCard
-          title="Work Order Qty"
-          value={totals.workOrderQty}
-        />
-
-        <SummaryCard
-          title="Yarn For Dye"
-          value={totals.yarnForDyeQty}
-        />
-
-        <SummaryCard
-          title="Knitting WO Qty"
-          value={totals.knittingWorkOrderQty}
-        />
-
-        <SummaryCard
-          title="Knitting Awaiting"
-          value={totals.knittingAwaitingQty}
-        />
-
-        <SummaryCard
-          title="Yarn Delivery Qty"
-          value={totals.yarnDeliveryQty}
-        />
-
-        <SummaryCard
-          title="Yarn Return Qty"
-          value={totals.yarnReturnQty}
-        />
-
-        <SummaryCard
-          title="Grey Received"
-          value={totals.yarnReceivedGrey}
-        />
-
-        <SummaryCard
-          title="Finish Received"
-          value={totals.yarnReceivedFinish}
-        />
-
-        <SummaryCard
-          title="Finish Return"
-          value={totals.finishReturnQty}
-        />
-
-        <SummaryCard
-          title="Available Stock"
-          value={totals.stock}
-          negative={totals.stock < 0}
-        />
-      </div>
-
-      {/* Filters */}
-      <div className="rounded-lg border border-gray-200 bg-white p-3 shadow-sm">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
-          <input
-            value={searchTerm}
-            onChange={(event) => setSearchTerm(event.target.value)}
-            placeholder="Search Job No, PI, Color, Lot, Factory, Challan..."
-            className="min-w-0 flex-1 rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-blue-400"
-          />
-
-          <select
-            value={monthFilter}
-            onChange={(event) => setMonthFilter(event.target.value)}
-            className="rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none"
-          >
-            <option value="ALL">All Months</option>
-
-            {months.map((month) => (
-              <option key={month.key} value={month.key}>
-                {month.label}
-              </option>
-            ))}
-          </select>
-
-          {/* Column Settings */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() =>
-                setShowColumnSettings((previous) => !previous)
-              }
-              className="rounded-lg border border-gray-200 px-3 py-2 text-sm hover:bg-gray-50"
-            >
-              Columns ▾
-            </button>
-
-            {showColumnSettings && (
-              <>
-                <button
-                  type="button"
-                  aria-label="Close column settings"
-                  className="fixed inset-0 z-20 cursor-default"
-                  onClick={() => setShowColumnSettings(false)}
-                />
-
-                <div className="absolute right-0 top-full z-30 mt-2 max-h-80 w-64 overflow-y-auto rounded-lg border border-gray-200 bg-white p-3 shadow-xl">
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="text-xs font-semibold">
-                      Visible Columns
-                    </span>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setVisibleColumns(DEFAULT_VISIBLE_COLUMNS)
-                      }
-                      className="text-xs text-blue-600"
-                    >
-                      Reset
-                    </button>
-                  </div>
-
-                  {COLUMNS.map((column) => (
-                    <label
-                      key={column.key}
-                      className="flex cursor-pointer items-center gap-2 py-1.5 text-xs"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={visibleColumns.includes(column.key)}
-                        onChange={() => toggleColumn(column.key)}
-                        className="accent-blue-600"
-                      />
-
-                      {column.label}
-                    </label>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={resetFilters}
-            className="rounded-lg border border-gray-200 px-3 py-2 text-sm hover:bg-gray-50"
-          >
-            Clear Filters
-          </button>
-        </div>
-      </div>
-
-      {/* Error */}
-      {error && (
-        <div className="flex items-center justify-between rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          <span>{error}</span>
-
-          <button
-            type="button"
-            onClick={fetchStock}
-            className="font-semibold underline"
-          >
-            Retry
-          </button>
-        </div>
-      )}
-
-      {/* Main Table */}
-      <div className="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm">
-        <div className="flex flex-col justify-between gap-2 border-b border-gray-200 px-4 py-3 sm:flex-row sm:items-center">
-          <div>
-            <h2 className="text-sm font-semibold text-gray-800">
-              Job-wise Booking Details
-            </h2>
-
-            <p className="mt-1 text-xs text-gray-500">
-              Each delivery is shown separately. Stock values are taken
-              directly from the API stockSummary.
-            </p>
-          </div>
-
-          <span className="text-xs text-gray-500">
-            {filteredGroups.length.toLocaleString()} unique jobs
-          </span>
-        </div>
-
-        <div className="max-h-[680px] overflow-auto">
-          <table className="min-w-max w-full border-collapse text-left text-xs">
-            <thead className="sticky top-0 z-20 bg-gray-100">
-              <tr>
-                <th className="whitespace-nowrap border-b border-r border-gray-200 px-3 py-3 text-center">
-                  #
-                </th>
-
-                {activeColumns.map((column) => (
-                  <th
-                    key={column.key}
-                    className="whitespace-nowrap border-b border-r border-gray-200 px-3 py-3 font-semibold text-gray-700"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span>{column.label}</span>
-
-                      <FilterPopover
-                        column={column}
-                        values={getColumnValues(column.key)}
-                        selectedValues={columnFilters[column.key] || []}
-                        onChange={handleColumnFilter}
-                        onClear={clearColumnFilter}
-                      />
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 6 }}>
+                {COLUMNS.filter((c) => CARD_COLORS[c.key]).map((c) => (
+                    <div key={c.key} style={{ display: "flex", alignItems: "center", gap: 8, background: "#fff", borderRadius: 4, padding: "3px 10px", border: "1px solid #d0d0d0", borderLeft: `3px solid ${CARD_COLORS[c.key]}` }}>
+                        <span style={{ fontSize: 12, color: "#666", fontWeight: 700 }}>{c.label}</span>
+                        <span style={{ fontSize: 16, fontWeight: 700 }}>{fmt(totals[c.key])}</span>
                     </div>
-                  </th>
                 ))}
-              </tr>
-            </thead>
+            </div>
 
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td
-                    colSpan={activeColumns.length + 1}
-                    className="px-4 py-12 text-center text-gray-500"
-                  >
-                    Loading yarn dyed stock...
-                  </td>
-                </tr>
-              ) : paginatedGroups.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={activeColumns.length + 1}
-                    className="px-4 py-12 text-center text-gray-500"
-                  >
-                    No records found.
-                  </td>
-                </tr>
-              ) : (
-                paginatedGroups.map((group, groupIndex) => {
-                  const groupRows = [];
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 6, alignItems: "center" }}>
+                {QUICK_FILTERS.map(([key, label]) => (
+                    <button key={key} type="button" onClick={() => setQuick(key)} style={{ ...button, padding: "4px 12px", ...(quick === key ? { background: "#1a73e8", color: "#fff", borderColor: "#1a73e8" } : {}) }}>
+                        {label}
+                    </button>
+                ))}
+                {quick === "custom" && (
+                    <>
+                        <input type="date" aria-label="From date" style={control} value={customFrom} onChange={(e) => setCustomFrom(e.target.value)} />
+                        <input type="date" aria-label="To date" style={control} value={customTo} onChange={(e) => setCustomTo(e.target.value)} />
+                    </>
+                )}
+            </div>
 
-                  group.bookings.forEach((booking, bookingIndex) => {
-                    const deliveries = booking.deliveries.length
-                      ? booking.deliveries
-                      : [null];
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 6, background: "#fff", padding: "5px 8px", borderRadius: 6, border: "1px solid #d0d0d0" }}>
+                <input style={{ ...control, flex: 1, minWidth: 220, maxWidth: 400 }} placeholder="🔍 Search job, PI, LC, count, lot, batch..." value={search} onChange={(e) => setSearch(e.target.value)} />
+                <button type="button" style={button} onClick={() => { setSearch(""); setFilters({}); setQuick("all"); setCustomFrom(""); setCustomTo(""); }}>Clear</button>
+                <button type="button" style={button} onClick={load} disabled={loading}>Refresh</button>
+                <button type="button" onClick={exportCSV} disabled={loading || !shown.length} style={{ ...button, marginLeft: "auto", background: "#1e7e34", color: "#fff" }}>⬇ Export CSV</button>
+            </div>
 
-                    deliveries.forEach((delivery, deliveryIndex) => {
-                      groupRows.push({
-                        booking,
-                        delivery,
-                        bookingIndex,
-                        deliveryIndex,
-                      });
-                    });
-                  });
+            {error && <div role="alert" style={{ padding: "8px 12px", marginBottom: 8, borderRadius: 6, fontSize: 13, fontWeight: 600, background: "#fef2f2", color: "#991b1b" }}>{error}</div>}
 
-                  const groupTotals = getGroupTotals(group);
-                  const groupRowSpan = groupRows.length + 1;
+            <div onScroll={closePopup} style={{ height: "calc(100vh - 265px)", minHeight: 300, overflow: "auto", background: "#fff", border: LINE, borderRadius: 6 }}>
+                <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0 }}>
+                    <thead>
+                        <tr>
+                            {COLUMNS.map((c) => (
+                                <th key={c.key} style={{ ...th, minWidth: c.width }}>
+                                    {c.label}
+                                    <button type="button" title={`Filter ${c.label}`} onClick={(e) => openFilter(c, e)} style={{ border: "none", cursor: "pointer", marginLeft: 4, borderRadius: 3, background: filters[c.key] ? "#1a73e8" : "transparent", color: filters[c.key] ? "#fff" : "#666" }}>
+                                        ▾
+                                    </button>
+                                </th>
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {!shown.length && (
+                            <tr><td colSpan={COLUMNS.length} style={{ ...td, padding: 40, color: "#888" }}>{loading ? "Loading stock..." : "No records found"}</td></tr>
+                        )}
+                        {shown.map((row) => (
+                            <tr key={row.jobNumber}>
+                                {COLUMNS.map((c) => (
+                                    <td key={c.key} style={{ ...td, fontWeight: c.numeric ? 600 : 400, color: c.numeric && row[c.key] < 0 ? "#c0392b" : td.color }}>
+                                        {textOf(row, c)}
+                                    </td>
+                                ))}
+                            </tr>
+                        ))}
+                    </tbody>
+                    {shown.length > 0 && (
+                        <tfoot>
+                            <tr>
+                                {COLUMNS.map((c, i) => (
+                                    <td key={c.key} style={foot}>{i === 0 ? "SUB-TOTAL" : c.numeric ? fmt(totals[c.key]) : "-"}</td>
+                                ))}
+                            </tr>
+                        </tfoot>
+                    )}
+                </table>
+            </div>
 
-                  return (
-                    <Fragment key={group.jobNumber}>
-                      {groupRows.map((entry, rowIndex) => {
-                        const {
-                          booking,
-                          delivery,
-                          deliveryIndex,
-                        } = entry;
+            <div style={{ marginTop: 4, fontSize: 12, color: "#666", textAlign: "right", fontWeight: 600 }}>
+                Showing {shown.length} of {rows.length} jobs
+                {quick !== "all" && " · Quantities are for the selected dates; stock is the balance at the end date"}
+            </div>
 
-                        const isFirstDelivery = deliveryIndex === 0;
-
-                        return (
-                          <tr
-                            key={`${booking.id}-${delivery?.id ?? "no-delivery"}-${rowIndex}`}
-                            className={`hover:bg-blue-50/50 ${
-                              rowIndex === 0
-                                ? "border-t-2 border-t-blue-300"
-                                : ""
-                            }`}
-                          >
-                            {/* Row Number */}
-                            {rowIndex === 0 && (
-                              <td
-                                rowSpan={groupRowSpan}
-                                className="whitespace-nowrap border-b border-r border-gray-200 bg-gray-50 px-3 py-2 text-center align-middle text-gray-500"
-                              >
-                                {(currentPage - 1) * pageSize +
-                                  groupIndex +
-                                  1}
-                              </td>
-                            )}
-
-                            {activeColumns.map((column) => {
-                              // Job Number
-                              if (column.key === "jobNumber") {
-                                if (rowIndex !== 0) return null;
-
-                                return (
-                                  <td
-                                    key={column.key}
-                                    rowSpan={groupRowSpan}
-                                    className="min-w-[170px] whitespace-nowrap border-b border-r border-gray-200 bg-blue-50 px-3 py-2 text-center align-middle font-bold text-blue-800"
-                                  >
-                                    {group.jobNumber}
-                                  </td>
-                                );
-                              }
-
-                              // Booking-level fields
-                              if (BOOKING_FIELDS.includes(column.key)) {
-                                if (!isFirstDelivery) return null;
-
-                                const value = renderBookingValue(
-                                  booking,
-                                  column.key
-                                );
-
-                                return (
-                                  <td
-                                    key={column.key}
-                                    rowSpan={booking.deliveries.length || 1}
-                                    className={`max-w-[260px] border-b border-r border-gray-100 px-3 py-2 align-middle ${
-                                      column.numeric
-                                        ? "whitespace-nowrap text-right tabular-nums"
-                                        : "whitespace-normal"
-                                    } ${
-                                      column.key === "stock"
-                                        ? booking.stock < 0
-                                          ? "bg-red-50 font-semibold text-red-600"
-                                          : "font-semibold text-gray-800"
-                                        : column.key === "piId"
-                                          ? "font-medium text-gray-800"
-                                          : "text-gray-700"
-                                    }`}
-                                    title={
-                                      column.key === "color"
-                                        ? booking.colors.join(" / ")
-                                        : String(value)
-                                    }
-                                  >
-                                    {value}
-                                  </td>
-                                );
-                              }
-
-                              // Delivery-level fields
-                              if (
-                                DELIVERY_TOTAL_KEYS.includes(column.key) ||
-                                DELIVERY_FILTER_KEYS.includes(column.key)
-                              ) {
-                                const value = getDeliveryCellValue(
-                                  delivery,
-                                  column.key
-                                );
-
-                                return (
-                                  <td
-                                    key={column.key}
-                                    className={`max-w-[240px] border-b border-r border-gray-100 px-3 py-2 ${
-                                      column.numeric
-                                        ? "whitespace-nowrap text-right tabular-nums"
-                                        : "whitespace-normal text-gray-700"
-                                    }`}
-                                  >
-                                    {value}
-                                  </td>
-                                );
-                              }
-
-                              return (
-                                <td
-                                  key={column.key}
-                                  className="border-b border-r border-gray-100 px-3 py-2"
-                                >
-                                  —
-                                </td>
-                              );
-                            })}
-                          </tr>
-                        );
-                      })}
-
-                      {/* Job Total */}
-                      <tr className="bg-gray-100 font-semibold">
-                        {activeColumns.map((column) => {
-                          if (column.key === "jobNumber") {
-                            return null;
-                          }
-
-                          if (column.key === "piId") {
-                            return (
-                              <td
-                                key={column.key}
-                                className="border-b border-r border-gray-200 px-3 py-2 text-right text-gray-700"
-                              >
-                                JOB TOTAL
-                              </td>
-                            );
-                          }
-
-                          const totalValue = groupTotals[column.key];
-
-                          if (
-                            column.numeric &&
-                            totalValue !== undefined
-                          ) {
-                            return (
-                              <td
-                                key={column.key}
-                                className={`whitespace-nowrap border-b border-r border-gray-200 px-3 py-2 text-right tabular-nums ${
-                                  column.key === "stock" && totalValue < 0
-                                    ? "text-red-600"
-                                    : "text-gray-800"
-                                }`}
-                              >
-                                {formatNumber(totalValue)}
-                              </td>
-                            );
-                          }
-
-                          return (
-                            <td
-                              key={column.key}
-                              className="border-b border-r border-gray-200 px-3 py-2"
-                            />
-                          );
-                        })}
-                      </tr>
-                    </Fragment>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+            {popup && (
+                <FilterPopup key={popup.column.key} anchor={popup.anchor} values={popup.values} selected={filters[popup.column.key]} onApply={applyFilter} onClose={closePopup} />
+            )}
         </div>
-
-        {/* Pagination */}
-        <div className="flex flex-col justify-between gap-3 border-t border-gray-200 px-4 py-3 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-2 text-xs text-gray-600">
-            <span>Jobs per page:</span>
-
-            <select
-              value={pageSize}
-              onChange={(event) =>
-                setPageSize(Number(event.target.value))
-              }
-              className="rounded border border-gray-200 px-2 py-1"
-            >
-              {[10, 25, 50, 100].map((size) => (
-                <option key={size} value={size}>
-                  {size}
-                </option>
-              ))}
-            </select>
-
-            <span>
-              {startRecord}–{endRecord} of {filteredGroups.length} jobs
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={currentPage <= 1}
-              onClick={() => setPage(1)}
-              className="rounded border border-gray-200 px-2.5 py-1.5 text-xs disabled:opacity-40"
-            >
-              First
-            </button>
-
-            <button
-              type="button"
-              disabled={currentPage <= 1}
-              onClick={() => setPage((previous) => previous - 1)}
-              className="rounded border border-gray-200 px-2.5 py-1.5 text-xs disabled:opacity-40"
-            >
-              Previous
-            </button>
-
-            <span className="px-2 text-xs text-gray-600">
-              Page {currentPage} of {totalPages}
-            </span>
-
-            <button
-              type="button"
-              disabled={currentPage >= totalPages}
-              onClick={() => setPage((previous) => previous + 1)}
-              className="rounded border border-gray-200 px-2.5 py-1.5 text-xs disabled:opacity-40"
-            >
-              Next
-            </button>
-
-            <button
-              type="button"
-              disabled={currentPage >= totalPages}
-              onClick={() => setPage(totalPages)}
-              className="rounded border border-gray-200 px-2.5 py-1.5 text-xs disabled:opacity-40"
-            >
-              Last
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
+    );
 };
 
 export default YarnDyedStock;

@@ -94,6 +94,26 @@ export default function VoiceCalling() {
     return stream;
   }, []);
 
+  // Each desktop user grants microphone access once at app startup.
+  // WebView2 remembers the permission for this app origin; keep the stream alive
+  // so incoming calls can auto-answer without prompting during the call.
+  useEffect(() => {
+    if (!user || !accessToken) return undefined;
+    let cancelled = false;
+    ensureMicrophone().catch((microphoneError) => {
+      if (!cancelled) {
+        setError(
+          microphoneError?.name === "NotAllowedError"
+            ? "Microphone access is required for voice calls. Allow it in the SM ERP app permissions and restart the app."
+            : microphoneError?.message || "Could not initialize the microphone."
+        );
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken, ensureMicrophone, user]);
+
   const emitSignal = useCallback((call, signal) => {
     if (!call || !socket?.connected) return;
     socket.emit("voice:call:signal", {
@@ -240,6 +260,8 @@ export default function VoiceCalling() {
       incomingRef.current = payload;
       setError("");
       try {
+        // Reuse the microphone stream authorized during app startup.
+        await ensureMicrophone();
         iceServersRef.current = await loadVoiceConfig();
         socket.timeout(8000).emit("voice:call:accept", { callId: payload.callId }, (timeoutError, response) => {
           if (timeoutError || !response?.success) {

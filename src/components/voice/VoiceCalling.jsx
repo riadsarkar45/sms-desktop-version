@@ -28,7 +28,7 @@ const formatDuration = (seconds) => {
 export default function VoiceCalling() {
   const socket = useSocket();
   const { user, accessToken } = useAuth();
-  const { allUsers = [], isLoading } = UseAllUsers();
+  const { allUsers = [], isLoading, refreshUsers } = UseAllUsers();
 
   const [isOpen, setIsOpen] = useState(false);
   const [incomingCall, setIncomingCall] = useState(null);
@@ -47,6 +47,10 @@ export default function VoiceCalling() {
   const remoteAudioRef = useRef(null);
   const iceServersRef = useRef(STUN_FALLBACK);
   const pendingCandidatesRef = useRef([]);
+
+  useEffect(() => {
+    if (currentUserId) refreshUsers();
+  }, [currentUserId]);
 
   const employees = useMemo(() => {
     const query = search.trim().toLowerCase();

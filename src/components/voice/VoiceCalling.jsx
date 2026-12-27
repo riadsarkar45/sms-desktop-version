@@ -427,7 +427,7 @@ export default function VoiceCalling() {
     <>
       <audio ref={remoteAudioRef} autoPlay playsInline />
 
-      {activeCall && (
+      {activeCall?.direction === "outgoing" && (
         <section className="fixed bottom-6 right-6 z-[100] w-[320px] max-w-[calc(100vw-32px)] rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl">
           <div className="flex items-center gap-3">
             <div className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"><Volume2 size={21} /></div>

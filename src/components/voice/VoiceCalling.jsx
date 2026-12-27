@@ -37,6 +37,8 @@ export default function VoiceCalling() {
 
   const currentUserId = getId(user);
   const localStreamRef = useRef(null);
+  const microphoneRequestRef = useRef(null);
+  const authenticatedSessionRef = useRef(false);
   const peerRef = useRef(null);
   const callRef = useRef(null);
   const incomingRef = useRef(null);
@@ -78,19 +80,34 @@ export default function VoiceCalling() {
 
   const ensureMicrophone = useCallback(async () => {
     if (localStreamRef.current) return localStreamRef.current;
+    if (microphoneRequestRef.current) return microphoneRequestRef.current;
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error("Microphone access is unavailable in this Windows WebView.");
     }
-    const stream = await navigator.mediaDevices.getUserMedia({
+
+    const request = navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
       },
       video: false,
+    }).then((stream) => {
+      // A request can finish after logout. Do not retain an unauthenticated stream.
+      if (!authenticatedSessionRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        throw new Error("Your SM ERP session ended before microphone access completed.");
+      }
+      localStreamRef.current = stream;
+      return stream;
+    }).finally(() => {
+      if (microphoneRequestRef.current === request) {
+        microphoneRequestRef.current = null;
+      }
     });
-    localStreamRef.current = stream;
-    return stream;
+
+    microphoneRequestRef.current = request;
+    return request;
   }, []);
 
   // Each desktop user grants microphone access once at app startup.
@@ -98,11 +115,14 @@ export default function VoiceCalling() {
   // so incoming calls can auto-answer without prompting during the call.
   useEffect(() => {
     if (!user || !accessToken) {
+      authenticatedSessionRef.current = false;
       localStreamRef.current?.getTracks().forEach((track) => track.stop());
       localStreamRef.current = null;
+      microphoneRequestRef.current = null;
       return undefined;
     }
 
+    authenticatedSessionRef.current = true;
     let cancelled = false;
     ensureMicrophone().catch((microphoneError) => {
       if (!cancelled) {
@@ -395,8 +415,10 @@ export default function VoiceCalling() {
     const call = callRef.current;
     if (call && socket?.connected) socket.emit("voice:call:end", { callId: call.callId });
     stopMedia();
+    authenticatedSessionRef.current = false;
     localStreamRef.current?.getTracks().forEach((track) => track.stop());
     localStreamRef.current = null;
+    microphoneRequestRef.current = null;
   }, [socket, stopMedia]);
 
   if (!user || !accessToken) return null;

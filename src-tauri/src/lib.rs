@@ -1,6 +1,7 @@
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    webview::PermissionResponse,
     Manager, WindowEvent,
 };
 use std::{fs, path::Path, process::Command};
@@ -11,34 +12,6 @@ fn greet(name: &str) -> String {
 }
 
 
-fn voice_consent_file(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    let directory = app.path().app_config_dir()
-        .map_err(|error| format!("Unable to locate app config directory: {error}"))?;
-    fs::create_dir_all(&directory)
-        .map_err(|error| format!("Unable to create app config directory: {error}"))?;
-    Ok(directory.join("voice-permission-consent.json"))
-}
-
-#[tauri::command]
-fn get_voice_permission_consent(app: tauri::AppHandle) -> Result<bool, String> {
-    let path = voice_consent_file(&app)?;
-    if !path.is_file() {
-        return Ok(false);
-    }
-    let contents = fs::read_to_string(path)
-        .map_err(|error| format!("Unable to read microphone consent: {error}"))?;
-    let value: serde_json::Value = serde_json::from_str(&contents)
-        .map_err(|error| format!("Unable to parse microphone consent: {error}"))?;
-    Ok(value.get("granted").and_then(serde_json::Value::as_bool).unwrap_or(false))
-}
-
-#[tauri::command]
-fn save_voice_permission_consent(app: tauri::AppHandle) -> Result<(), String> {
-    let path = voice_consent_file(&app)?;
-    let contents = serde_json::json!({ "granted": true }).to_string();
-    fs::write(path, contents)
-        .map_err(|error| format!("Unable to save microphone consent: {error}"))
-}
 
 fn downloads_directory(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     app.path()
@@ -119,6 +92,11 @@ pub fn run() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        // Keep WebView2's native permission flow for microphone access.
+        // PermissionResponse::Default lets WebView2 prompt on first use and
+        // persist the user's Allow/Deny decision in its application profile.
+        // Subsequent requests reuse that saved decision without another prompt.
+        .on_permission_request(|_, _kind| PermissionResponse::Default)
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
@@ -189,8 +167,6 @@ pub fn run() {
             save_export,
             open_downloads_folder,
             open_exported_file,
-            get_voice_permission_consent,
-            save_voice_permission_consent
         ])
         .run(tauri::generate_context!())
         .expect("error while running SM Sourcing");

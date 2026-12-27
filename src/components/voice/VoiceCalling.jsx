@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import {
   Phone,
   PhoneIncoming,
@@ -82,6 +83,23 @@ export default function VoiceCalling() {
     resetCall();
   }, [accessToken, resetCall, socket]);
 
+  const persistMicrophoneConsent = useCallback(async () => {
+    await invoke("save_voice_permission_consent");
+    localStorage.setItem("sm-erp-voice-auto-answer", "true");
+  }, []);
+
+  const hasMicrophoneConsent = useCallback(async () => {
+    const savedConsent = await invoke("get_voice_permission_consent");
+    if (savedConsent) return true;
+
+    // Migrate consent from the previous localStorage-based implementation.
+    if (localStorage.getItem("sm-erp-voice-auto-answer") === "true") {
+      await persistMicrophoneConsent();
+      return true;
+    }
+    return false;
+  }, [persistMicrophoneConsent]);
+
   const ensureMicrophone = useCallback(async () => {
     if (localStreamRef.current) return localStreamRef.current;
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -162,7 +180,7 @@ export default function VoiceCalling() {
     setIsStarting(true);
     try {
       await ensureMicrophone();
-      localStorage.setItem("sm-erp-voice-auto-answer", "true");
+      await persistMicrophoneConsent();
       iceServersRef.current = await loadVoiceConfig();
       socket.timeout(10000).emit("voice:call:start", { toUserId: getId(employee) }, (timeoutError, response) => {
         setIsStarting(false);
@@ -181,14 +199,13 @@ export default function VoiceCalling() {
         };
         callRef.current = nextCall;
         setActiveCall(nextCall);
-        setIsOpen(false);
       });
     } catch (callError) {
       setIsStarting(false);
       stopMedia();
       setError(callError?.message || "Microphone access failed.");
     }
-  }, [accessToken, ensureMicrophone, isStarting, loadVoiceConfig, socket, stopMedia]);
+  }, [accessToken, ensureMicrophone, isStarting, loadVoiceConfig, persistMicrophoneConsent, socket, stopMedia]);
 
   useEffect(() => {
     const handleCallRequest = (event) => {
@@ -210,6 +227,7 @@ export default function VoiceCalling() {
     setError("");
     try {
       await ensureMicrophone();
+      await persistMicrophoneConsent();
       iceServersRef.current = await loadVoiceConfig();
       socket.timeout(8000).emit("voice:call:accept", { callId: invitation.callId }, (timeoutError, response) => {
         if (timeoutError || !response?.success) {
@@ -220,7 +238,6 @@ export default function VoiceCalling() {
           return;
         }
 
-        localStorage.setItem("sm-erp-voice-auto-answer", "true");
         const nextCall = {
           callId: invitation.callId,
           peerId: String(invitation.caller.id),
@@ -232,12 +249,11 @@ export default function VoiceCalling() {
         setActiveCall(nextCall);
         setIncomingCall(null);
         incomingRef.current = null;
-        setIsOpen(false);
       });
     } catch (callError) {
       setError(callError?.message || "Microphone access failed.");
     }
-  }, [ensureMicrophone, loadVoiceConfig, socket, stopMedia]);
+  }, [ensureMicrophone, loadVoiceConfig, persistMicrophoneConsent, socket, stopMedia]);
 
   const declineCall = useCallback(() => {
     const invitation = incomingRef.current;
@@ -282,9 +298,14 @@ export default function VoiceCalling() {
       incomingRef.current = payload;
       setError("");
 
-      // A successful first outgoing call records the user's microphone/auto-answer consent.
-      // If permission has not yet been granted, fall back to an explicit Accept prompt.
-      if (localStorage.getItem("sm-erp-voice-auto-answer") === "true") {
+      // Auto-answer only after microphone access and consent have been persisted.
+      let hasConsent = false;
+      try {
+        hasConsent = await hasMicrophoneConsent();
+      } catch (consentError) {
+        setError(consentError?.message || "Could not read saved microphone permission.");
+      }
+      if (hasConsent) {
         try {
           await ensureMicrophone();
           iceServersRef.current = await loadVoiceConfig();
@@ -402,7 +423,7 @@ export default function VoiceCalling() {
       socket.off("voice:call:ended", onEnded);
       socket.off("voice:call:declined", onDeclined);
     };
-  }, [accessToken, createPeerConnection, currentUserId, emitSignal, ensureMicrophone, loadVoiceConfig, resetCall, socket, stopMedia]);
+  }, [accessToken, createPeerConnection, currentUserId, emitSignal, ensureMicrophone, hasMicrophoneConsent, loadVoiceConfig, resetCall, socket, stopMedia]);
 
   useEffect(() => {
     if (!activeCall) return undefined;
@@ -429,7 +450,6 @@ export default function VoiceCalling() {
 
   return (
     <>
-      <audio ref={remoteAudioRef} autoPlay playsInline />
       <audio ref={remoteAudioRef} autoPlay playsInline />
 
       {incomingCall && !activeCall && (

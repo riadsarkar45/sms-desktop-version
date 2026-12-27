@@ -198,7 +198,7 @@ const UserList = () => {
 
                                         <td className={`${tdBase} text-center`}>
                                             {String(user.id) !== currentUserId && isOnline && user.isActive !== false ? (
-                                                <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("sm-erp:voice-call", { detail: { userId: String(user.id) } }))} className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100" title={`Call ${user.name}`}>
+                                                <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("sm-erp:voice-call", { detail: { employee: { id: user.id, name: user.name, designation: user.designation, isActive: user.isActive } } }))} className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100" title={`Call ${user.name}`}>
                                                     <Phone size={14} /> Call
                                                 </button>
                                             ) : <span className="text-xs text-gray-400">—</span>}

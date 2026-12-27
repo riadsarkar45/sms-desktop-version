@@ -209,11 +209,19 @@ export default function VoiceCalling() {
 
   useEffect(() => {
     const handleCallRequest = (event) => {
-      const requestedUserId = String(event.detail?.userId ?? "");
-      const employee = (Array.isArray(allUsers) ? allUsers : []).find(
-        (item) => getId(item) === requestedUserId && item.isActive !== false
-      );
-      if (employee) startCall(employee);
+      const requestedEmployee = event.detail?.employee;
+      const requestedUserId = String(event.detail?.userId ?? getId(requestedEmployee));
+      const employee = requestedEmployee && getId(requestedEmployee) === requestedUserId
+        ? requestedEmployee
+        : (Array.isArray(allUsers) ? allUsers : []).find(
+            (item) => getId(item) === requestedUserId
+          );
+
+      if (!employee || employee.isActive === false) {
+        setError("Could not find an active employee for this call. Refresh the user list and try again.");
+        return;
+      }
+      startCall(employee);
     };
 
     window.addEventListener("sm-erp:voice-call", handleCallRequest);

@@ -5,6 +5,7 @@ import { useAuth } from "../../auth/AuthContext";
 const UseAllUsers = () => {
   const axiosPrivate = useAxiosPrivate();
   const { user } = useAuth();
+  const authenticatedUserId = String(user?.id ?? user?._id ?? user?.userId ?? "");
   const [allUsers, setAllUsers] = useState([]);
   const [optionalUserId, setOptionalUserId] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
@@ -43,7 +44,7 @@ const UseAllUsers = () => {
     };
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [optionalUserId, refreshKey]);
+  }, [authenticatedUserId, optionalUserId, refreshKey]);
 
   return {
     allUsers,

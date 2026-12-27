@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { Phone, RefreshCw } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import useAxiosPrivate from '../../hooks/UseAxiosPrivate'
 import { useSocket } from '../../hooks/socketProvider/SocketContext'
@@ -123,6 +123,10 @@ const UserList = () => {
                                 DATE OF JOIN
                             </th>
 
+                            <th rowSpan={2} className={`${thBase} w-24`}>
+                                CALL
+                            </th>
+
                             {/* Added Online/Offline Connection Status Column */}
                             <th rowSpan={2} className={`${thBase} w-28`}>
                                 STATUS
@@ -187,6 +191,14 @@ const UserList = () => {
 
                                         <td className={`${tdBase} text-center`}>
                                             {formatDate(user.dateOfJoin)}
+                                        </td>
+
+                                        <td className={`${tdBase} text-center`}>
+                                            {user.id !== Number(localStorage.getItem("userId")) && isOnline && user.isActive !== false ? (
+                                                <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("sm-erp:voice-call", { detail: { userId: String(user.id) } }))} className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100" title={`Call ${user.name}`}>
+                                                    <Phone size={14} /> Call
+                                                </button>
+                                            ) : <span className="text-xs text-gray-400">—</span>}
                                         </td>
 
                                         {/* Online / Offline Indicator Badge */}

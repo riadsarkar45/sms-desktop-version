@@ -1,7 +1,7 @@
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    webview::{PermissionKind, PermissionResponse},
+    webview::PermissionResponse,
     Manager, WindowEvent,
 };
 use std::{fs, path::Path, process::Command};

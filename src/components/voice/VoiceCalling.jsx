@@ -29,7 +29,6 @@ export default function VoiceCalling() {
   const { user, accessToken } = useAuth();
   const { allUsers = [] } = UseAllUsers();
 
-  const [incomingCall, setIncomingCall] = useState(null);
   const [activeCall, setActiveCall] = useState(null);
   const [isMuted, setIsMuted] = useState(false);
   const [error, setError] = useState("");
@@ -95,8 +94,9 @@ export default function VoiceCalling() {
     return stream;
   }, []);
 
-  // Ask for microphone permission once after the authenticated desktop session starts.
-  // Keep the stream alive for the app lifetime and reuse its tracks for every call.
+  // Each desktop user grants microphone access once at app startup.
+  // WebView2 remembers the permission for this app origin; keep the stream alive
+  // so incoming calls can auto-answer without prompting during the call.
   useEffect(() => {
     if (!user || !accessToken) return undefined;
     let cancelled = false;
@@ -104,7 +104,7 @@ export default function VoiceCalling() {
       if (!cancelled) {
         setError(
           microphoneError?.name === "NotAllowedError"
-            ? "Microphone access was denied. Allow microphone access in Windows app permissions, then restart SM ERP."
+            ? "Microphone access is required for voice calls. Allow it in the SM ERP app permissions and restart the app."
             : microphoneError?.message || "Could not initialize the microphone."
         );
       }
@@ -224,49 +224,6 @@ export default function VoiceCalling() {
     return () => window.removeEventListener("sm-erp:voice-call", handleCallRequest);
   }, [allUsers, startCall]);
 
-  const acceptCall = useCallback(async () => {
-    const invitation = incomingRef.current;
-    if (!invitation) return;
-
-    setError("");
-    try {
-      await ensureMicrophone();
-      iceServersRef.current = await loadVoiceConfig();
-      socket.timeout(8000).emit("voice:call:accept", { callId: invitation.callId }, (timeoutError, response) => {
-        if (timeoutError || !response?.success) {
-          stopMedia();
-          setError(response?.message || "This call is no longer available.");
-          setIncomingCall(null);
-          incomingRef.current = null;
-          return;
-        }
-
-        const nextCall = {
-          callId: invitation.callId,
-          peerId: String(invitation.caller.id),
-          peerName: invitation.caller.name,
-          direction: "incoming",
-          status: "connecting",
-        };
-        callRef.current = nextCall;
-        setActiveCall(nextCall);
-        setIncomingCall(null);
-        incomingRef.current = null;
-      });
-    } catch (callError) {
-      setError(callError?.message || "Microphone access failed.");
-    }
-  }, [ensureMicrophone, loadVoiceConfig, socket, stopMedia]);
-
-  const declineCall = useCallback(() => {
-    const invitation = incomingRef.current;
-    if (invitation && socket?.connected) {
-      socket.emit("voice:call:decline", { callId: invitation.callId });
-    }
-    incomingRef.current = null;
-    setIncomingCall(null);
-  }, [socket]);
-
   const endCall = useCallback(() => {
     const call = callRef.current;
     if (call && socket?.connected) socket.emit("voice:call:end", { callId: call.callId });
@@ -298,16 +255,16 @@ export default function VoiceCalling() {
         return;
       }
 
+      // Receiver auto-answers without requesting microphone access.
+      // This is intentionally listen-only; the caller is the audio sender.
       incomingRef.current = payload;
       setError("");
-
-      // The microphone stream is already active from app startup. Reuse it and auto-answer.
       try {
+        // Reuse the microphone stream authorized during app startup.
         await ensureMicrophone();
         iceServersRef.current = await loadVoiceConfig();
         socket.timeout(8000).emit("voice:call:accept", { callId: payload.callId }, (timeoutError, response) => {
           if (timeoutError || !response?.success) {
-            stopMedia();
             incomingRef.current = null;
             setError(response?.message || "This incoming call is no longer available.");
             return;
@@ -323,10 +280,10 @@ export default function VoiceCalling() {
           incomingRef.current = null;
           setActiveCall(nextCall);
         });
-      } catch (microphoneError) {
+      } catch (callError) {
         incomingRef.current = null;
         socket.emit("voice:call:decline", { callId: payload.callId });
-        setError(microphoneError?.message || "Microphone is not ready. Allow microphone access and restart SM ERP.");
+        setError(callError?.message || "Could not auto-answer the incoming call.");
       }
     };
 
@@ -387,7 +344,6 @@ export default function VoiceCalling() {
       }
       if (incomingRef.current?.callId === payload.callId) {
         incomingRef.current = null;
-        setIncomingCall(null);
       }
     };
 
@@ -445,24 +401,6 @@ export default function VoiceCalling() {
     <>
       <audio ref={remoteAudioRef} autoPlay playsInline />
 
-      {incomingCall && !activeCall && (
-        <section className="fixed right-6 top-6 z-[100] w-[340px] max-w-[calc(100vw-32px)] rounded-2xl border border-emerald-200 bg-white p-4 shadow-2xl">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"><PhoneIncoming size={21} /></div>
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900">Incoming voice call</p>
-              <p className="truncate text-xs text-slate-600">{incomingCall.caller?.name || "SM ERP employee"}</p>
-              <p className="text-[11px] text-slate-400">{incomingCall.caller?.designation || "SM ERP"}</p>
-            </div>
-          </div>
-          {error && <p className="mt-3 text-xs text-rose-600">{error}</p>}
-          <div className="mt-4 flex gap-2">
-            <button onClick={declineCall} className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700 hover:bg-rose-100"><PhoneOff size={16} /> Decline</button>
-            <button onClick={acceptCall} className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-700"><Phone size={16} /> Accept</button>
-          </div>
-        </section>
-      )}
-
       {activeCall && (
         <section className="fixed bottom-6 right-6 z-[100] w-[320px] max-w-[calc(100vw-32px)] rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl">
           <div className="flex items-center gap-3">
@@ -485,7 +423,7 @@ export default function VoiceCalling() {
         </section>
       )}
 
-      {error && !incomingCall && !activeCall && (
+      {error && !activeCall && (
         <div className="fixed bottom-20 right-6 z-[95] flex max-w-[340px] items-center gap-2 rounded-xl border border-rose-200 bg-white px-3 py-2 text-xs text-rose-700 shadow-xl">
           <span className="flex-1">{error}</span>
           <button onClick={() => setError("")} aria-label="Dismiss error"><X size={14} /></button>

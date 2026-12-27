@@ -25,6 +25,8 @@ import {
   AlertCircle,
   Loader2,
   RefreshCw,
+  FileSpreadsheet,
+  ClipboardList,
 } from 'lucide-react'
 
 import useAxiosPrivate from '../../hooks/UseAxiosPrivate'
@@ -70,6 +72,17 @@ const COLUMNS = [
 ]
 
 const REMARKS_WIDTH = 170
+
+// ===== LOT WISE REPORT COLUMNS =====
+const LOT_TEXT_COLUMNS = [
+  { key: 'lot', label: 'Lot', excelWidth: 18 },
+  { key: 'yarnCount', label: 'Yarn Count', excelWidth: 14 },
+  { key: 'composition', label: 'Yarn Composition', excelWidth: 30 },
+]
+
+const LOT_NUMERIC_COLUMNS = COLUMNS.filter((column) => column.numeric)
+
+const LOT_COLUMNS = [...LOT_TEXT_COLUMNS, ...LOT_NUMERIC_COLUMNS]
 
 // The column widths above are the MINIMUM widths. On a wider screen the
 // columns grow in the same proportion so the table always fills the width.
@@ -281,6 +294,361 @@ const rowKey = (row) =>
     row.supplierName,
     row.composition,
   ])
+
+// --------------------------------------------------
+// LOT WISE REPORT HELPERS
+// --------------------------------------------------
+
+// One line per Lot + Yarn Count + Composition
+const buildLotReport = (rows) => {
+  const groups = new Map()
+
+  rows.forEach((row) => {
+    const key = JSON.stringify(
+      LOT_TEXT_COLUMNS.map((column) => normalizeText(row[column.key])),
+    )
+
+    if (!groups.has(key)) {
+      const group = { key }
+
+      LOT_TEXT_COLUMNS.forEach((column) => {
+        group[column.key] = String(row[column.key] ?? '').trim()
+      })
+
+      LOT_NUMERIC_COLUMNS.forEach((column) => {
+        group[column.key] = 0
+      })
+
+      groups.set(key, group)
+    }
+
+    const group = groups.get(key)
+
+    LOT_NUMERIC_COLUMNS.forEach((column) => {
+      group[column.key] += num(row[column.key])
+    })
+  })
+
+  const compare = (a, b) =>
+    String(a).localeCompare(String(b), undefined, { numeric: true })
+
+  return Array.from(groups.values())
+    .map((group) => {
+      const rounded = { ...group }
+
+      LOT_NUMERIC_COLUMNS.forEach((column) => {
+        rounded[column.key] = Number(group[column.key].toFixed(2))
+      })
+
+      return rounded
+    })
+    .sort(
+      (a, b) =>
+        compare(a.lot, b.lot) ||
+        compare(a.yarnCount, b.yarnCount) ||
+        compare(a.composition, b.composition),
+    )
+}
+
+const exportLotReportToExcel = async ({ rows, totals, filterText }) => {
+  const module = await import('exceljs')
+  const ExcelJS = module.default || module
+
+  const workbook = new ExcelJS.Workbook()
+  const sheet = workbook.addWorksheet('Lot Wise Stock', {
+    views: [{ state: 'frozen', ySplit: 4 }],
+    pageSetup: {
+      orientation: 'landscape',
+      paperSize: 9, // A4
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+    },
+  })
+
+  const columnCount = LOT_COLUMNS.length
+
+  const thinBorder = {
+    top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+    right: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+  }
+
+  const fill = (argb) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } })
+
+  sheet.columns = LOT_COLUMNS.map((column) => ({
+    width: column.excelWidth || 18,
+  }))
+
+  // Title and applied filters
+  sheet.mergeCells(1, 1, 1, columnCount)
+  sheet.getCell(1, 1).value = 'LOT WISE YARN STOCK REPORT'
+  sheet.getCell(1, 1).font = { bold: true, size: 16 }
+  sheet.getCell(1, 1).alignment = { horizontal: 'center' }
+
+  sheet.mergeCells(2, 1, 2, columnCount)
+  sheet.getCell(2, 1).value =
+    `Generated: ${new Date().toLocaleString('en-GB')} | ${filterText}`
+  sheet.getCell(2, 1).alignment = { horizontal: 'center' }
+
+  // Header (row 4)
+  const header = sheet.getRow(4)
+  header.height = 32
+
+  LOT_COLUMNS.forEach((column, index) => {
+    const cell = header.getCell(index + 1)
+
+    cell.value = column.label
+    cell.font = { bold: true }
+    cell.fill = fill('FFE2E8F0')
+    cell.border = thinBorder
+    cell.alignment = {
+      horizontal: 'center',
+      vertical: 'middle',
+      wrapText: true,
+    }
+  })
+
+  // Data rows
+  rows.forEach((row) => {
+    const excelRow = sheet.addRow(
+      LOT_COLUMNS.map((column) =>
+        column.numeric ? row[column.key] : row[column.key] || '-',
+      ),
+    )
+
+    LOT_COLUMNS.forEach((column, index) => {
+      const cell = excelRow.getCell(index + 1)
+
+      cell.border = thinBorder
+      cell.alignment = {
+        horizontal: column.numeric ? 'right' : 'left',
+        vertical: 'middle',
+        wrapText: !column.numeric,
+      }
+
+      if (column.numeric) cell.numFmt = '#,##0.00'
+    })
+  })
+
+  // Grand total with live SUM formulas
+  const firstDataRow = 5
+  const lastDataRow = firstDataRow + rows.length - 1
+  const totalRow = sheet.getRow(lastDataRow + 1)
+
+  LOT_COLUMNS.forEach((column, index) => {
+    const cell = totalRow.getCell(index + 1)
+
+    if (index === 0) {
+      cell.value = 'GRAND TOTAL'
+    } else if (column.numeric) {
+      const letter = sheet.getColumn(index + 1).letter
+
+      cell.value = {
+        formula: `SUM(${letter}${firstDataRow}:${letter}${lastDataRow})`,
+        result: totals[column.key],
+      }
+      cell.numFmt = '#,##0.00'
+    }
+
+    cell.font = { bold: true }
+    cell.fill = fill('FFF1F5F9')
+    cell.border = thinBorder
+  })
+
+  sheet.autoFilter = {
+    from: { row: 4, column: 1 },
+    to: { row: lastDataRow, column: columnCount },
+  }
+
+  const buffer = await workbook.xlsx.writeBuffer()
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  })
+
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  const today = new Date().toLocaleDateString('en-CA') // YYYY-MM-DD
+
+  link.href = url
+  link.download = `Lot_Wise_Yarn_Stock_${today}.xlsx`
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+// --------------------------------------------------
+// LOT WISE REPORT MODAL
+// --------------------------------------------------
+
+const LotWiseReportModal = ({ rows, filterText, onClose }) => {
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState('')
+
+  const report = useMemo(() => buildLotReport(rows), [rows])
+
+  const totals = useMemo(() => {
+    const result = {}
+
+    LOT_NUMERIC_COLUMNS.forEach((column) => {
+      const sum = report.reduce((total, row) => total + row[column.key], 0)
+
+      result[column.key] = Number(sum.toFixed(2))
+    })
+
+    return result
+  }, [report])
+
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') onClose()
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [onClose])
+
+  const handleExport = async () => {
+    try {
+      setExporting(true)
+      setExportError('')
+
+      await exportLotReportToExcel({ rows: report, totals, filterText })
+    } catch (error) {
+      console.error('Lot wise Excel export failed:', error)
+      setExportError('Excel export failed. Please try again.')
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[110] bg-slate-900/50 flex items-center justify-center p-3"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Lot wise stock report"
+        className="bg-white rounded-xl shadow-2xl w-full max-w-[1500px] max-h-[90vh] flex flex-col overflow-hidden"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-slate-200">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">
+              Lot Wise Stock Report
+            </h2>
+            <p className="text-xs text-slate-500">
+              {report.length} lot line(s) | {filterText}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExport}
+              disabled={exporting || report.length === 0}
+              className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-3 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              {exporting ? (
+                <Loader2 size={15} className="animate-spin" />
+              ) : (
+                <FileSpreadsheet size={15} />
+              )}
+              Export Excel
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close report"
+              className="p-2 rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-100"
+              autoFocus
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+
+        {exportError && (
+          <div className="mx-4 mt-3 flex items-center gap-2 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+            <AlertCircle size={16} />
+            {exportError}
+          </div>
+        )}
+
+        <div className="flex-1 min-h-0 overflow-auto">
+          {report.length === 0 ? (
+            <p className="py-10 text-center text-sm text-slate-400">
+              No records match the selected filters.
+            </p>
+          ) : (
+            <table
+              className="w-full min-w-[1300px] text-[12px]"
+              style={{ borderCollapse: 'separate', borderSpacing: 0 }}
+            >
+              <thead>
+                <tr>
+                  {LOT_COLUMNS.map((column) => (
+                    <th
+                      key={column.key}
+                      className="sticky top-0 z-10 bg-slate-100 text-slate-900 font-bold text-[11px] px-2 py-2.5 border-b-2 border-b-slate-400 border-r border-r-slate-300 text-center"
+                    >
+                      {column.label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+
+              <tbody>
+                {report.map((row) => (
+                  <tr key={row.key} className="hover:bg-amber-50/50">
+                    {LOT_COLUMNS.map((column) => (
+                      <td
+                        key={column.key}
+                        className={`px-2 py-2 border-b border-r border-slate-200 text-center break-words ${
+                          column.numeric
+                            ? 'font-mono text-slate-700'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        {column.numeric
+                          ? fmt(row[column.key])
+                          : row[column.key] || '—'}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+
+              <tfoot>
+                <tr className="font-bold text-slate-800">
+                  {LOT_COLUMNS.map((column, index) => (
+                    <td
+                      key={column.key}
+                      className="sticky bottom-0 z-10 bg-slate-100 px-2 py-3 border-t-2 border-t-slate-400 border-r border-r-slate-300 text-center"
+                    >
+                      {index === 0
+                        ? 'GRAND TOTAL'
+                        : column.numeric
+                          ? fmt(totals[column.key])
+                          : ''}
+                    </td>
+                  ))}
+                </tr>
+              </tfoot>
+            </table>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
 
 // --------------------------------------------------
 // COLUMN FILTER DROPDOWN
@@ -518,6 +886,9 @@ const StockStatus = () => {
   const [openFilter, setOpenFilter] = useState(null)
 
   const filterButtonRefs = useRef({})
+
+  // Lot wise report
+  const [showLotReport, setShowLotReport] = useState(false)
 
   // Remarks
   const [remarks, setRemarks] = useState({})
@@ -919,6 +1290,21 @@ const StockStatus = () => {
       (selected) => selected && selected.size > 0,
     )
 
+  // Text shown on the lot report and in the Excel file
+  const filterText = [
+    `Month: ${monthFilter === 'all' ? 'All' : monthLabel(monthFilter)}`,
+    searchText.trim() ? `Search: ${searchText.trim()}` : '',
+    ...Object.entries(columnFilters).map(([key, selected]) => {
+      const column = COLUMNS.find((item) => item.key === key)
+
+      return `${column?.label || key}: ${selected.size} selected`
+    }),
+  ]
+    .filter(Boolean)
+    .join(' | ')
+
+  const closeLotReport = useCallback(() => setShowLotReport(false), [])
+
   const handleClearAll = () => {
     setMonthFilter('all')
     setSearchText('')
@@ -1147,19 +1533,35 @@ const StockStatus = () => {
               PI-wise and LC-wise yarn movement, assignment and balance overview
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => setRefreshKey((key) => key + 1)}
-            disabled={summaryLoading || tableLoading || (dyedStock === null && !dyedError)}
-            title="Refresh yarn stock data"
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-          >
-            <RefreshCw
-              size={15}
-              className={summaryLoading || tableLoading ? 'animate-spin' : ''}
-            />
-            Refresh
-          </button>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setOpenFilter(null)
+                setShowLotReport(true)
+              }}
+              disabled={tableLoading || Boolean(tableError)}
+              className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-3 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+            >
+              <ClipboardList size={15} />
+              Lot Wise Report
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setRefreshKey((key) => key + 1)}
+              disabled={summaryLoading || tableLoading || (dyedStock === null && !dyedError)}
+              title="Refresh yarn stock data"
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw
+                size={15}
+                className={summaryLoading || tableLoading ? 'animate-spin' : ''}
+              />
+              Refresh
+            </button>
+          </div>
         </div>
 
         {/* SUMMARY ERROR */}
@@ -1572,6 +1974,15 @@ const StockStatus = () => {
           }
           onClose={closeFilter}
           buttonRef={getFilterButtonRef(openFilterColumn.key)}
+        />
+      )}
+
+      {/* LOT WISE REPORT */}
+      {showLotReport && (
+        <LotWiseReportModal
+          rows={filteredData}
+          filterText={filterText}
+          onClose={closeLotReport}
         />
       )}
     </div>

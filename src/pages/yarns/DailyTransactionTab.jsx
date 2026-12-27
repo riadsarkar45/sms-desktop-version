@@ -108,7 +108,7 @@ export const DailyTransactionTab = ({ yarnDyeRows = [], DT_OPENING_DATE, DateTre
         });
         let running = DT_OPENING_BALANCE;
         return [...map.values()].sort((a, b) => a.date.localeCompare(b.date)).map((r, i) => {
-            running += r.received - r.returnSpin + r.returnKnit - r.delivery - r.ydDelivery + r.ydReceived + r.finishWeight;
+            running += r.received - r.returnSpin + r.returnKnit - r.delivery - r.ydDelivery + r.ydReceived;
             return { ...r, lines: [...r.lines.values()], slNo: i + 1, month: monthLabel(r.date), dateLabel: fmtDay(r.date), opening: i === 0 ? DT_OPENING_BALANCE : 0, physical: running, remarks: remarks[r.date] || "" };
         });
     }, [stock, yarnDyeRows, remarks, DT_OPENING_BALANCE, DT_OPENING_DATE]);

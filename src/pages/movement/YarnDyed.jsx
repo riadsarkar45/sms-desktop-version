@@ -1265,9 +1265,12 @@ const YarnDyeing = () => {
         setMonthSearch("");
     };
 
-    // ===== CHALLAN / JOB SEARCH WITH FOUND/NOT FOUND TRACKING =====
+    // ===== CHALLAN / JOB SEARCH WITH FOUND/NOT FOUND TRACKING (MULTI-SEARCH SUPPORT) =====
     const handleChallanSearch = async () => {
-        if (!search.trim()) { alert("Please enter at least one challan number or job number."); return; }
+        if (!search.trim()) { 
+            alert("Please enter at least one challan number or job number."); 
+            return; 
+        }
 
         cancelLoad();
         setInitialLoading(false);
@@ -1286,23 +1289,33 @@ const YarnDyeing = () => {
         setAppliedMonthNames([]);
         setSelectedDeliveryMonths([]);
 
-        const searchArray = search.split(/[\s,]+/).filter(Boolean);
+        // Split by comma, space, tab, or newline, trim, and remove duplicates
+        const searchArray = search
+            .split(/[\s,\n\t]+/)
+            .map(s => s.trim())
+            .filter(Boolean);
+        
+        const uniqueSearchArray = [...new Set(searchArray)];
 
         try {
             const res = await axiosPrivate.get(SEARCH_URL, {
-                params: { challans: searchArray.join(","), context: SEARCH_CONTEXT }
+                params: { challans: uniqueSearchArray.join(","), context: SEARCH_CONTEXT }
             });
+            
             let searchData = [];
             if (Array.isArray(res.data)) searchData = res.data;
             else if (Array.isArray(res.data?.data)) searchData = res.data.data;
+            else if (Array.isArray(res.data?.results)) searchData = res.data.results; // Fallback for different backend wrappers
 
             setMovements(searchData);
 
             const foundSearchTermsSet = new Set();
             searchData.forEach(item => {
                 if (item?.challanNo) foundSearchTermsSet.add(String(item.challanNo).trim().toLowerCase());
+                
                 const jobNo = item?.workOrder?.jobNo || (typeof item?.workOrder === 'string' ? item.workOrder : null);
                 if (jobNo) foundSearchTermsSet.add(String(jobNo).trim().toLowerCase());
+                
                 if (Array.isArray(item?.deliveries)) {
                     item.deliveries.forEach(dv => {
                         if (dv?.challanNo) foundSearchTermsSet.add(String(dv.challanNo).trim().toLowerCase());
@@ -1312,10 +1325,14 @@ const YarnDyeing = () => {
 
             const found = [];
             const notFound = [];
-            searchArray.forEach(term => {
-                const normalized = term.trim().toLowerCase();
-                if (foundSearchTermsSet.has(normalized)) found.push(term);
-                else notFound.push(term);
+            
+            uniqueSearchArray.forEach(term => {
+                const normalized = term.toLowerCase();
+                if (foundSearchTermsSet.has(normalized)) {
+                    found.push(term);
+                } else {
+                    notFound.push(term);
+                }
             });
 
             setFoundSearchItems(found);
@@ -1323,14 +1340,15 @@ const YarnDyeing = () => {
 
         } catch (err) {
             console.error("Search failed:", err);
-            setSearchError("Failed to search.");
+            setSearchError("Failed to search. Please check your connection or try again.");
             setMovements([]);
             setFoundSearchItems([]);
-            setNotFoundSearchItems(searchArray);
+            setNotFoundSearchItems(uniqueSearchArray);
         } finally {
             setSearchLoading(false);
         }
     };
+    // ===== END CHALLAN / JOB SEARCH =====
 
     // ===== SEARCH MONTH WISE HANDLER =====
     const handleDeliveryMonthSearch = async () => {
@@ -1721,11 +1739,11 @@ const YarnDyeing = () => {
             <div ref={topRef}>
             {/* Toolbar */}
             <div style={{ display: "flex", gap: "10px", marginBottom: "12px", alignItems: "center", flexWrap: "wrap" }}>
-                <div style={{ position: 'relative', flex: '0 1 320px' }}>
+                <div style={{ position: 'relative', flex: '0 1 400px' }}>
                     <Search size={16} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
                     <input
                         style={{ width: '100%', border: `1px solid ${theme.colors.border}`, padding: "10px 12px 10px 36px", borderRadius: theme.radius, outline: "none", fontSize: '0.875rem', transition: 'border-color 0.2s', boxSizing: 'border-box', fontFamily: 'inherit' }}
-                        placeholder="Search Challan or Job No..."
+                        placeholder="Search Challan or Job No (comma, space, or newline separated)..."
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                         onKeyDown={(e) => { if (e.key === 'Enter' && !searchLoading) handleChallanSearch(); }}

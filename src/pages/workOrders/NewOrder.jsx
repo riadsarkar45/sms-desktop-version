@@ -122,8 +122,13 @@ const getFactoryName = (factory) => {
 const uniqSorted = (values) => [...new Set(values)].sort();
 const inventoryKey = (piNo, lotNo, yarnCount, scope = "") =>
   JSON.stringify([scope, piNo, lotNo, yarnCount]);
-const getAllLots = (inventory) =>
-  uniqSorted(inventory.map((entry) => entry.lotNo));
+// 
+const getAllLots = (inventory) => [
+  ...new Set([
+    ...uniqSorted(inventory.filter((e) => e.base).map((e) => e.lotNo)),
+    ...uniqSorted(inventory.map((e) => e.lotNo)),
+  ]),
+];
 const getAllCounts = (inventory) =>
   uniqSorted(inventory.map((entry) => entry.yarnCount));
 const getAllPis = (inventory) =>
@@ -171,10 +176,17 @@ const getCompositionOptions = (
       .filter(Boolean)
   );
 // QTY FILTER: only stock entries whose available qty covers the typed qty
+// const filterInventoryByQty = (inventory, qty) => {
+//   const need = toNum(qty);
+//   if (!(need > 0)) return inventory;
+//   return inventory.filter((entry) => toNum(entry.totalQuantity) >= need);
+// };
 const filterInventoryByQty = (inventory, qty) => {
   const need = toNum(qty);
   if (!(need > 0)) return inventory;
-  return inventory.filter((entry) => toNum(entry.totalQuantity) >= need);
+  return inventory.filter(
+    (entry) => entry.base || toNum(entry.totalQuantity) >= need
+  );
 };
 const pickPiForPair = (inventory, lotNo, yarnCount, currentPi) => {
   if (!lotNo || !yarnCount) return "";
@@ -499,6 +511,50 @@ const applyPrefillToRows = (rows, prefill, orderType) => {
     const current = (isYD ? row.yarnColors : row.lots) ?? [];
     if (!canPrefillLines(current, isYD)) return row;
     // Knitting: yarn dyeing lot -> Y/D Batch, merged by lot + count
+    // if (isKnitting) {
+    //   const merged = new Map();
+    //   sourceLines.forEach((line) => {
+    //     const key = JSON.stringify([
+    //       str(line.lotNo).toLowerCase(),
+    //       str(line.yarnCount).toLowerCase(),
+    //     ]);
+    //     const entry = merged.get(key) ?? { ...line, qty: 0 };
+    //     entry.qty += toNum(line.qty);
+    //     if (!entry.yarnComposition && line.yarnComposition) {
+    //       entry.yarnComposition = line.yarnComposition;
+    //     }
+    //     merged.set(key, entry);
+    //   });
+    //   const lots = [...merged.values()].map((line) =>
+
+    //      fromYd && !isDefaultItem(line)
+    //       ? defaultLot({
+    //         ydBatch: str(line.lotNo),
+    //         lotNo: str(line.lotNo),
+    //         piNo: str(line.piNo),
+    //         yarnCount: str(line.yarnCount),
+    //       })
+        
+    //     // fromYd
+    //     //   ? defaultLot({
+    //     //     ydBatch: str(line.lotNo),
+    //     //     yarnCount: str(line.yarnCount),
+    //     //     yarnComposition: compositionForLine(line),
+    //     //     workOrderQty: qtyText(line.qty),
+    //     //     prefilled: true,
+    //     //   })
+    //       : defaultLot({
+    //         lotNo: str(line.lotNo),
+    //         yarnCount: str(line.yarnCount),
+    //         yarnComposition: compositionForLine(line),
+    //         piNo: piForLine(line),
+    //         workOrderQty: qtyText(line.qty),
+    //         prefilled: true,
+    //       })
+    //   );
+    //   return lots.length ? { ...row, lots } : row;
+    // }
+        // Knitting: yarn dyeing lot -> Y/D Batch, merged by lot + count
     if (isKnitting) {
       const merged = new Map();
       sourceLines.forEach((line) => {
@@ -514,23 +570,15 @@ const applyPrefillToRows = (rows, prefill, orderType) => {
         merged.set(key, entry);
       });
       const lots = [...merged.values()].map((line) =>
-
-         fromYd && !isDefaultItem(line)
+        fromYd && !isDefaultItem(line)
           ? defaultLot({
             ydBatch: str(line.lotNo),
             lotNo: str(line.lotNo),
             piNo: str(line.piNo),
             yarnCount: str(line.yarnCount),
+            yarnComposition: compositionForLine(line),
+            prefilled: true,
           })
-        
-        // fromYd
-        //   ? defaultLot({
-        //     ydBatch: str(line.lotNo),
-        //     yarnCount: str(line.yarnCount),
-        //     yarnComposition: compositionForLine(line),
-        //     workOrderQty: qtyText(line.qty),
-        //     prefilled: true,
-        //   })
           : defaultLot({
             lotNo: str(line.lotNo),
             yarnCount: str(line.yarnCount),
@@ -1620,20 +1668,31 @@ const NewOrder = () => {
           .map((item) => {
             const baseLots = normalizeStock(item?.lots);
             const used = new Set(baseLots.map(stockKey));
-            const others =
-              orderType === "knittingOrder" &&
-                item?.baseOrderType === "yarnDyeingOrder"
-                ? allStock
-                  .filter((e) => !used.has(stockKey(e)))
-                  .map((e) => ({ ...e, shared: true }))
-                : [];
+                        const others = allStock
+              .filter((e) => !used.has(stockKey(e)))
+              .map((e) => ({ ...e, shared: true }));
+            return {
+              id: Number(item?.styleRequirementRowId),
+              type: item?.baseOrderType ?? null,
+              lots: [...baseLots.map((e) => ({ ...e, base: true })), ...others],
+            };
             return {
               id: Number(item?.styleRequirementRowId),
               type: item?.baseOrderType ?? null,
               lots: [...baseLots, ...others],
             };
+            
           })
           .filter((item) => Number.isFinite(item.id));
+             
+        setLotsAndCounts(allStock);   // 👈 ADD THIS LINE
+
+        setBaseStockByRow(
+          Object.fromEntries(baseRows.map((item) => [item.id, item.lots]))
+        );
+        setBaseTypeByRow(
+          Object.fromEntries(baseRows.map((item) => [item.id, item.type]))
+        );
 
 
         setBaseStockByRow(
@@ -2367,6 +2426,26 @@ const NewOrder = () => {
               ? compositions[0]
               : "",
         };
+      }
+            // 👇 ADD THIS BLOCK
+      // user picked another lot: drop the Y/D batch that came with the old lot
+      if (field === "lotNo" && lot.ydBatch && lot.ydBatch === lot.lotNo && value !== lot.lotNo) {
+        return applyInventoryChange(
+          { ...lot, ydBatch: "" },
+          field,
+          value,
+          filterInventoryByQty(inventory, lot.workOrderQty)
+        );
+      }
+      // 👆 END OF NEW BLOCK
+
+      if (INVENTORY_FIELDS.has(field)) {   // already in your file
+        return applyInventoryChange(
+          lot,
+          field,
+          value,
+          filterInventoryByQty(inventory, lot.workOrderQty)
+        );
       }
       if (INVENTORY_FIELDS.has(field)) {
         return applyInventoryChange(

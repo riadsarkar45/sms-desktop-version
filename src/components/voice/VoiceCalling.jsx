@@ -127,14 +127,9 @@ export default function VoiceCalling() {
 
     authenticatedSessionRef.current = true;
     let cancelled = false;
-    ensureMicrophone().catch((microphoneError) => {
-      if (!cancelled) {
-        setError(
-          microphoneError?.name === "NotAllowedError"
-            ? "Microphone access is required for voice calls. Allow it in the SM ERP app permissions and restart the app."
-            : microphoneError?.message || "Could not initialize the microphone."
-        );
-      }
+    ensureMicrophone().catch(() => {
+      // Keep the receiver UI silent. If its microphone is unavailable, the
+      // caller simply receives no audio; no incoming-call warning is shown.
     });
     return () => {
       cancelled = true;
@@ -158,17 +153,27 @@ export default function VoiceCalling() {
     const peer = new RTCPeerConnection({ iceServers: iceServersRef.current });
     peerRef.current = peer;
 
-    localStreamRef.current?.getTracks().forEach((track) => {
-      peer.addTrack(track, localStreamRef.current);
-    });
+    // Calls are intentionally one-way: the receiver sends microphone audio;
+    // the caller only receives it. Never publish the caller's microphone.
+    if (call.direction === "incoming") {
+      localStreamRef.current?.getAudioTracks().forEach((track) => {
+        peer.addTrack(track, localStreamRef.current);
+      });
+    } else {
+      peer.addTransceiver("audio", { direction: "recvonly" });
+    }
 
     peer.onicecandidate = (event) => {
       if (event.candidate) emitSignal(call, { candidate: event.candidate });
     };
 
     peer.ontrack = (event) => {
+      // Only the caller plays incoming audio. The receiver must never play
+      // caller audio or display playback warnings.
+      if (call.direction !== "outgoing") return;
+
       // Some WebRTC implementations deliver a streamless track. Do not drop
-      // caller audio just because RTCTrackEvent.streams is empty.
+      // receiver audio just because RTCTrackEvent.streams is empty.
       let stream = event.streams?.[0];
       if (!stream) {
         if (!remoteStreamRef.current) remoteStreamRef.current = new MediaStream();
@@ -204,7 +209,7 @@ export default function VoiceCalling() {
     };
 
     peer.onconnectionstatechange = () => {
-      if (peer.connectionState === "failed") {
+      if (call.direction === "outgoing" && peer.connectionState === "failed") {
         setError("The audio connection failed. Check network connectivity or TURN configuration.");
       }
     };
@@ -320,7 +325,6 @@ export default function VoiceCalling() {
         socket.timeout(8000).emit("voice:call:accept", { callId: payload.callId }, (timeoutError, response) => {
           if (timeoutError || !response?.success) {
             incomingRef.current = null;
-            setError(response?.message || "This incoming call is no longer available.");
             return;
           }
           const nextCall = {
@@ -337,7 +341,7 @@ export default function VoiceCalling() {
       } catch (callError) {
         incomingRef.current = null;
         socket.emit("voice:call:decline", { callId: payload.callId });
-        setError(callError?.message || "Could not auto-answer the incoming call.");
+        // Auto-answer failures are intentionally silent on the receiver.
       }
     };
 
@@ -386,15 +390,18 @@ export default function VoiceCalling() {
           }
         }
       } catch (signalError) {
-        setError(signalError?.message || "Audio negotiation failed.");
+        if (call.direction === "outgoing") {
+          setError(signalError?.message || "Audio negotiation failed.");
+        }
       }
     };
 
     const onEnded = (payload) => {
       if (callRef.current?.callId === payload.callId) {
+        const wasCaller = callRef.current.direction === "outgoing";
         resetCall();
-        if (payload.reason === "no-answer") setError("No answer. The call timed out.");
-        else if (payload.reason === "disconnected") setError("The other employee disconnected.");
+        if (wasCaller && payload.reason === "no-answer") setError("No answer. The call timed out.");
+        else if (wasCaller && payload.reason === "disconnected") setError("The other employee disconnected.");
       }
       if (incomingRef.current?.callId === payload.callId) {
         incomingRef.current = null;

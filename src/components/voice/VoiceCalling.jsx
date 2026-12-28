@@ -43,6 +43,7 @@ export default function VoiceCalling() {
   const callRef = useRef(null);
   const incomingRef = useRef(null);
   const remoteAudioRef = useRef(null);
+  const remoteStreamRef = useRef(null);
   const iceServersRef = useRef(STUN_FALLBACK);
   const pendingCandidatesRef = useRef([]);
 
@@ -55,8 +56,10 @@ export default function VoiceCalling() {
       peerRef.current = null;
     }
     if (remoteAudioRef.current) {
+      remoteAudioRef.current.pause();
       remoteAudioRef.current.srcObject = null;
     }
+    remoteStreamRef.current = null;
     pendingCandidatesRef.current = [];
     setIsMuted(false);
     setDuration(0);
@@ -164,13 +167,40 @@ export default function VoiceCalling() {
     };
 
     peer.ontrack = (event) => {
-      const [stream] = event.streams;
-      if (remoteAudioRef.current && stream) {
-        remoteAudioRef.current.srcObject = stream;
-        remoteAudioRef.current.play().catch(() => {
-          setError("Audio is connected. If you cannot hear it, check Windows output volume.");
-        });
+      // Some WebRTC implementations deliver a streamless track. Do not drop
+      // caller audio just because RTCTrackEvent.streams is empty.
+      let stream = event.streams?.[0];
+      if (!stream) {
+        if (!remoteStreamRef.current) remoteStreamRef.current = new MediaStream();
+        stream = remoteStreamRef.current;
+        if (!stream.getTracks().some((track) => track.id === event.track.id)) {
+          stream.addTrack(event.track);
+        }
       }
+
+      const audio = remoteAudioRef.current;
+      if (!audio) {
+        setError("The remote audio player is unavailable. Reopen the call window.");
+        return;
+      }
+
+      audio.autoplay = true;
+      audio.playsInline = true;
+      audio.muted = false;
+      audio.volume = 1;
+      if (audio.srcObject !== stream) audio.srcObject = stream;
+
+      const playRemoteAudio = () => {
+        audio.play().catch((playError) => {
+          console.warn("[Voice] Remote audio playback was blocked:", playError);
+          setError("Caller audio arrived, but Windows blocked playback. Check the app audio output and restart SM ERP.");
+        });
+      };
+
+      // Retry when the remote track becomes live; it can arrive before media
+      // packets start flowing, especially during ICE negotiation.
+      event.track.addEventListener("unmute", playRemoteAudio, { once: true });
+      playRemoteAudio();
     };
 
     peer.onconnectionstatechange = () => {

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Check, Loader2, Plus, RotateCcw, X } from "lucide-react";
+import { Check, Loader2, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import useAxiosPrivate from "../../hooks/UseAxiosPrivate";
 
 // ---------------------------------------------------------
@@ -266,6 +266,31 @@ const emptyLine = (isYarnDye) =>
       unitePrice: "",
     };
 
+// Composition details (color, composition, finish dia etc.) that a new lot takes
+// from its original line. Ids, timestamps, nested data and the editable fields are left out.
+const NOT_CARRIED = new Set([
+  "id",
+  "_tempId",
+  "createdAt",
+  "updatedAt",
+  // quantities stay on the original line, so totals are not counted twice
+  "orderQty",
+  "additional",
+  // a new lot starts with the database default status
+  "status",
+  "isDeleted",
+  "sourceId",
+  ...FIELDS.map((f) => f.key),
+]);
+
+const getCarriedDetails = (line) =>
+  line.carried ??
+  Object.fromEntries(
+    Object.entries(line).filter(
+      ([key, value]) => !NOT_CARRIED.has(key) && value !== null && typeof value !== "object"
+    )
+  );
+
 // Accept a single object or an array wrapping it
 const normalize = (raw, isYarnDye) => {
   const src = Array.isArray(raw) ? raw[0] : raw;
@@ -309,7 +334,7 @@ const lineKey = (line) => line.id ?? line._tempId;
 const colorKey = (color) => color.id ?? color._tempId;
 
 const sumColorQty = (line) =>
-  (line.yarnColors || []).reduce((s, y) => s + (Number(y.qty) || 0), 0);
+  (line.yarnColors || []).reduce((s, y) => s + (y.isDeleted ? 0 : Number(y.qty) || 0), 0);
 
 const castValue = (field, value) =>
   field.type === "number" ? Number(value) || 0 : String(value ?? "").trim();
@@ -617,6 +642,8 @@ const WorkOrderEditModal = ({ setWorkOrderModal, orderType, workOrderReviseData 
     }
 
     const comps = [];
+    const deletedCompositionIds = [];
+    const deletedYarnColorIds = [];
 
     form.compositions.forEach((line) => {
       // Brand new line: send every field
@@ -633,10 +660,18 @@ const WorkOrderEditModal = ({ setWorkOrderModal, orderType, workOrderReviseData 
           });
         } else {
           comps.push({
+            ...line.carried,
+            ...(line.sourceId != null && { sourceId: line.sourceId }),
             id: null,
             ...Object.fromEntries(FIELDS.map((f) => [f.key, castValue(f, line[f.key])])),
           });
         }
+        return;
+      }
+
+      // Saved lot marked for delete: only its id is sent
+      if (line.isDeleted) {
+        deletedCompositionIds.push(line.id);
         return;
       }
 
@@ -663,6 +698,11 @@ const WorkOrderEditModal = ({ setWorkOrderModal, orderType, workOrderReviseData 
             return;
           }
 
+          if (y.isDeleted) {
+            deletedYarnColorIds.push(y.id);
+            return;
+          }
+
           const colorEntry = { id: y.id };
           let colorChanged = false;
 
@@ -676,8 +716,10 @@ const WorkOrderEditModal = ({ setWorkOrderModal, orderType, workOrderReviseData 
           if (colorChanged) colors.push(colorEntry);
         });
 
-        if (colors.length > 0) {
-          entry.yarnColors = colors;
+        const hasDeletedColor = (line.yarnColors || []).some((y) => y.isDeleted);
+
+        if (colors.length > 0 || hasDeletedColor) {
+          if (colors.length > 0) entry.yarnColors = colors;
           changed = true;
 
           // composition qty follows its colors, only sent when it really differs
@@ -694,6 +736,14 @@ const WorkOrderEditModal = ({ setWorkOrderModal, orderType, workOrderReviseData 
       out.compositions = comps;
       any = true;
     }
+    if (deletedCompositionIds.length > 0) {
+      out.deletedCompositionIds = deletedCompositionIds;
+      any = true;
+    }
+    if (deletedYarnColorIds.length > 0) {
+      out.deletedYarnColorIds = deletedYarnColorIds;
+      any = true;
+    }
 
     return any ? out : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -702,7 +752,8 @@ const WorkOrderEditModal = ({ setWorkOrderModal, orderType, workOrderReviseData 
   const hasChanges = changesPayload !== null;
 
   const totalQty = useMemo(
-    () => form.compositions.reduce((s, c) => s + (Number(c.workOrderQty) || 0), 0),
+    () =>
+      form.compositions.reduce((s, c) => s + (c.isDeleted ? 0 : Number(c.workOrderQty) || 0), 0),
     [form.compositions]
   );
 
@@ -731,6 +782,55 @@ const WorkOrderEditModal = ({ setWorkOrderModal, orderType, workOrderReviseData 
     setForm((prev) => ({
       ...prev,
       compositions: [...prev.compositions, emptyLine(isYarnDye)],
+    }));
+  };
+
+  // Add another lot against a line: a new line right below it with the same
+  // color, composition and other details, stitch length, machine dia and unit price. Lot / count / PI / qty are chosen by the user.
+  const addAnotherLot = (key) => {
+    setForm((prev) => ({
+      ...prev,
+      compositions: prev.compositions.flatMap((c) =>
+        lineKey(c) === key
+          ? [
+            c,
+            {
+              ...emptyLine(false),
+              carried: getCarriedDetails(c),
+              sourceId: c.id ?? c.sourceId,
+              stichLength: c.stichLength,
+              machineDia: c.machineDia,
+              unitePrice: c.unitePrice,
+            },
+          ]
+          : [c]
+      ),
+    }));
+  };
+
+  // Saved lot: mark / unmark for delete (deleted only after Save Changes)
+  const toggleLineDelete = (key) => {
+    setForm((prev) => ({
+      ...prev,
+      compositions: prev.compositions.map((c) =>
+        lineKey(c) === key ? { ...c, isDeleted: !c.isDeleted } : c
+      ),
+    }));
+  };
+
+  const toggleColorDelete = (lineK, colorK) => {
+    setForm((prev) => ({
+      ...prev,
+      compositions: prev.compositions.map((c) =>
+        lineKey(c) === lineK
+          ? {
+            ...c,
+            yarnColors: c.yarnColors.map((y) =>
+              colorKey(y) === colorK ? { ...y, isDeleted: !y.isDeleted } : y
+            ),
+          }
+          : c
+      ),
     }));
   };
 
@@ -769,7 +869,11 @@ const WorkOrderEditModal = ({ setWorkOrderModal, orderType, workOrderReviseData 
 
         // The PI is on the composition: keep it in step with the lot + count of its colors
         if (field === "lotNo" || field === "yarnCount") {
-          next.piId = pickPiForColors(inventory, yarnColors, c.piId);
+          next.piId = pickPiForColors(
+            inventory,
+            yarnColors.filter((x) => !x.isDeleted),
+            c.piId
+          );
         }
 
         return next;
@@ -782,6 +886,25 @@ const WorkOrderEditModal = ({ setWorkOrderModal, orderType, workOrderReviseData 
       ...prev,
       compositions: prev.compositions.map((c) =>
         lineKey(c) === lineK ? { ...c, yarnColors: [...c.yarnColors, emptyColor()] } : c
+      ),
+    }));
+  };
+
+  // Yarn dyeing: add another lot for the same color (same color + shade, right below it)
+  const addAnotherColorLot = (lineK, colorK) => {
+    setForm((prev) => ({
+      ...prev,
+      compositions: prev.compositions.map((c) =>
+        lineKey(c) === lineK
+          ? {
+            ...c,
+            yarnColors: c.yarnColors.flatMap((y) =>
+              colorKey(y) === colorK
+                ? [y, { ...emptyColor(), color: y.color, shade: y.shade }]
+                : [y]
+            ),
+          }
+          : c
       ),
     }));
   };
@@ -801,7 +924,7 @@ const WorkOrderEditModal = ({ setWorkOrderModal, orderType, workOrderReviseData 
   // PI options for a yarn dyeing composition: PIs of its colors' lot + count pairs first,
   // then the other PIs of the stock that covers its colors' qty
   const getYdPiOptions = (line) => {
-    if ((line.yarnColors || []).some((y) => isDefaultItem(y))) {
+    if ((line.yarnColors || []).some((y) => !y.isDeleted && isDefaultItem(y))) {
       return [{ value: DEFAULT_PI, label: DEFAULT_PI }];
     }
 
@@ -992,18 +1115,53 @@ const WorkOrderEditModal = ({ setWorkOrderModal, orderType, workOrderReviseData 
                       )}
                     </div>
 
-                    {isNew && (
-                      <button
-                        type="button"
-                        onClick={() => removeNewLine(key)}
-                        title="Remove new line"
-                        className="rounded-md p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-600 transition"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {!isYarnDye && !line.isDeleted && (
+                        <button
+                          type="button"
+                          onClick={() => addAnotherLot(key)}
+                          className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add Another Lot
+                        </button>
+                      )}
+
+                      {isNew && (
+                        <button
+                          type="button"
+                          onClick={() => removeNewLine(key)}
+                          title="Remove new line"
+                          className="rounded-md p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-600 transition"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+
+                      {!isNew && (
+                        <button
+                          type="button"
+                          onClick={() => toggleLineDelete(key)}
+                          className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100 transition"
+                        >
+                          {line.isDeleted ? (
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          ) : (
+                            <Trash2 className="w-3.5 h-3.5" />
+                          )}
+                          {line.isDeleted ? "Undo Delete" : "Delete"}
+                        </button>
+                      )}
+                    </div>
                   </div>
 
+                  {line.isDeleted && (
+                    <p className="px-4 pt-3 text-xs font-semibold text-red-600">
+                      This lot will be deleted when you click Save Changes.
+                    </p>
+                  )}
+
+                  <fieldset disabled={line.isDeleted} className={line.isDeleted ? "opacity-50" : ""}>
                   {/* ───────── YARN DYEING LAYOUT ───────── */}
                   {isYarnDye ? (
                     <div className="p-4 space-y-4">
@@ -1014,7 +1172,10 @@ const WorkOrderEditModal = ({ setWorkOrderModal, orderType, workOrderReviseData 
                           value={line.piId}
                           options={getYdPiOptions(line)}
                           placeholder={lotsLoading ? "Loading..." : "Select PI No"}
-                          disabled={lotsLoading || (line.yarnColors || []).some((y) => isDefaultItem(y))}
+                          disabled={
+                            lotsLoading ||
+                            (line.yarnColors || []).some((y) => !y.isDeleted && isDefaultItem(y))
+                          }
                           changed={isFieldChanged(line, "piId")}
                           onChange={(v) => updateLine(key, "piId", v)}
                         />
@@ -1074,6 +1235,26 @@ const WorkOrderEditModal = ({ setWorkOrderModal, orderType, workOrderReviseData 
                                       {formatKg(y.qty)} Kg
                                     </span>
 
+                                    {!yNew && (
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleColorDelete(key, yKey)}
+                                        className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-700 hover:bg-red-100 transition"
+                                      >
+                                        {y.isDeleted ? "Undo Delete" : "Delete"}
+                                      </button>
+                                    )}
+
+                                    <button
+                                      type="button"
+                                      disabled={y.isDeleted}
+                                      onClick={() => addAnotherColorLot(key, yKey)}
+                                      className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100 transition"
+                                    >
+                                      <Plus className="w-3.5 h-3.5" />
+                                      Add Another Lot
+                                    </button>
+
                                     {yNew && (
                                       <button
                                         type="button"
@@ -1087,7 +1268,10 @@ const WorkOrderEditModal = ({ setWorkOrderModal, orderType, workOrderReviseData 
                                   </div>
                                 </div>
 
-                                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                                <fieldset
+                                  disabled={y.isDeleted}
+                                  className={`grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 ${y.isDeleted ? "opacity-50" : ""}`}
+                                >
                                   {/* Color + Qty */}
                                   {YD_COLOR_FIELDS.filter((f) => f.type !== "select" && f.key !== "shade").map(
                                     (f) => (
@@ -1125,7 +1309,7 @@ const WorkOrderEditModal = ({ setWorkOrderModal, orderType, workOrderReviseData 
                                       className={inputClass(isColorFieldChanged(line, y, "shade"))}
                                     />
                                   </div>
-                                </div>
+                                </fieldset>
                               </div>
                             );
                           })}
@@ -1191,6 +1375,7 @@ const WorkOrderEditModal = ({ setWorkOrderModal, orderType, workOrderReviseData 
                       </div>
                     </div>
                   )}
+                  </fieldset>
                 </div>
               );
             })}
